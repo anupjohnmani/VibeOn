@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  PlayerView hosted inside a Presentation on an external (HDMI/secondary) display for dual-screen
+  mode. Unlike the phone's player it uses a SurfaceView (the default surface_type) — there are no
+  navigation transitions on the external display, and a SurfaceView gives the cleanest, lowest-power
+  output there. Letterboxed (RESIZE_MODE_FIT) so the whole frame is visible on the TV.
+-->
+<androidx.media3.ui.PlayerView
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/external_player_view"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@android:color/black"
+    app:resize_mode="fit"
+    app:use_controller="false" />

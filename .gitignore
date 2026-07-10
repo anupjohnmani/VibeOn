@@ -1,0 +1,24 @@
+# Gradle
+.gradle/
+build/
+app/build/
+
+# Local config — contains machine paths and the TMDB_API_KEY secret
+local.properties
+
+# IDE
+.idea/
+*.iml
+captures/
+.kotlin/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# APK/AAB outputs
+*.apk
+*.aab
+
+# Prebuilt AARs dropped in manually (see settings.gradle.kts flatDir)
+app/libs/*.aar

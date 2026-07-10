@@ -1,0 +1,645 @@
+package com.vibeon.player.ui.settings
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.SdCard
+import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.vibeon.player.data.BackgroundMode
+import com.vibeon.player.data.CONTROLS_TIMEOUT_OPTIONS
+import com.vibeon.player.data.DisconnectAction
+import com.vibeon.player.data.SKIP_OPTIONS
+import com.vibeon.player.player.AspectRatioMode
+import com.vibeon.player.player.HardwareAcceleration
+import com.vibeon.player.ui.theme.AccentColor
+import com.vibeon.player.ui.theme.ThemeMode
+import com.vibeon.player.ui.theme.scaled
+import java.io.File
+
+/** Four-section settings screen. Each section is a collapsible group of rows. */
+@Composable
+fun SettingsScreen(
+    modifier: Modifier = Modifier,
+    viewModel: SettingsViewModel = viewModel(),
+) {
+    val settings by viewModel.state.collectAsStateWithLifecycle()
+
+    Column(modifier.fillMaxSize()) {
+        // Header at full size to match the other tabs; the body below is rendered 15% smaller.
+        Text(
+            text = "Settings",
+            style = MaterialTheme.typography.headlineLarge,
+            modifier = Modifier.padding(16.dp),
+        )
+        // Render the rest of the tab 15% smaller by scaling the type scale for this subtree only.
+        MaterialTheme(
+            colorScheme = MaterialTheme.colorScheme,
+            shapes = MaterialTheme.shapes,
+            typography = MaterialTheme.typography.scaled(0.85f),
+        ) {
+        LazyColumn {
+            // --- Playback ---------------------------------------------------------------------
+            item {
+                SettingsSection("Playback", Icons.Rounded.PlayCircle) {
+                    ChoiceRow(
+                        title = "Skip forward",
+                        currentLabel = "${settings.skipForwardSec}s",
+                        options = SKIP_OPTIONS,
+                        selected = settings.skipForwardSec,
+                        optionLabel = { "${it}s" },
+                        onSelect = viewModel::setSkipForwardSec,
+                    )
+                    ChoiceRow(
+                        title = "Skip backward",
+                        currentLabel = "${settings.skipBackwardSec}s",
+                        options = SKIP_OPTIONS,
+                        selected = settings.skipBackwardSec,
+                        optionLabel = { "${it}s" },
+                        onSelect = viewModel::setSkipBackwardSec,
+                    )
+                    Text(
+                        text = "Double-tap the right side of the player to skip forward, or the " +
+                            "left side to skip backward, by these amounts.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                    SwitchRow(
+                        title = "Tap to pause",
+                        description = "Pause or resume by tapping the centre of the player.",
+                        checked = settings.tapToPause,
+                        onCheckedChange = viewModel::setTapToPause,
+                    )
+                    BackgroundModeRows(
+                        selected = settings.backgroundMode,
+                        onSelect = viewModel::setBackgroundMode,
+                    )
+                    HardwareAccelerationRows(
+                        selected = settings.hardwareAcceleration,
+                        onSelect = viewModel::setHardwareAcceleration,
+                    )
+                    ChoiceRow(
+                        title = "Default aspect ratio",
+                        currentLabel = settings.defaultAspectRatio.label,
+                        options = AspectRatioMode.entries,
+                        selected = settings.defaultAspectRatio,
+                        optionLabel = { it.label },
+                        onSelect = viewModel::setDefaultAspectRatio,
+                    )
+                    SwitchRow(
+                        title = "Dual-screen on external display",
+                        description = "Show video on a connected HDMI/secondary display while the " +
+                            "phone keeps the controls. Otherwise the screen is mirrored.",
+                        checked = settings.enableDualScreen,
+                        onCheckedChange = viewModel::setEnableDualScreen,
+                    )
+                    SwitchRow(
+                        title = "Keep controls on-screen",
+                        description = "Pin the playback controls as a permanent remote; disables the " +
+                            "auto-hide timer.",
+                        checked = settings.remoteControlPersistence,
+                        onCheckedChange = viewModel::setRemoteControlPersistence,
+                    )
+                    DisconnectActionRows(
+                        selected = settings.disconnectAction,
+                        onSelect = viewModel::setDisconnectAction,
+                    )
+                }
+            }
+
+            // --- Audio Settings ---------------------------------------------------------------
+            item {
+                SettingsSection("Audio Settings", Icons.Rounded.GraphicEq) {
+                    SwitchRow(
+                        title = "Enhanced Dialogue & Night Mode",
+                        description = "Normalizes volume peaks and boosts speech frequencies " +
+                            "for clearer dialogue.",
+                        checked = settings.audioEnhancer,
+                        onCheckedChange = viewModel::setAudioEnhancer,
+                    )
+                }
+            }
+
+            // --- Appearance -------------------------------------------------------------------
+            item {
+                SettingsSection("Appearance", Icons.Rounded.Palette) {
+                    ThemeChipsRow(selected = settings.themeMode, onSelect = viewModel::setThemeMode)
+                    AccentSwatchRow(selected = settings.accent, onSelect = viewModel::setAccent)
+                }
+            }
+
+            // --- Media library ----------------------------------------------------------------
+            item {
+                SettingsSection("Media library", Icons.Rounded.VideoLibrary) {
+                    FolderPickerRow(
+                        selected = settings.libraryFolders,
+                        viewModel = viewModel,
+                        onApply = viewModel::setLibraryFolders,
+                    )
+                    SwitchRow(
+                        title = "Auto scan",
+                        description = "Automatically scan the chosen folders for new videos.",
+                        checked = settings.autoScan,
+                        onCheckedChange = viewModel::setAutoScan,
+                    )
+                    SwitchRow(
+                        title = "Fetch movie posters",
+                        description = "Look up each video's name online and show the movie poster as " +
+                            "its thumbnail. Requires internet.",
+                        checked = settings.fetchPostersOnScan,
+                        onCheckedChange = viewModel::setFetchPostersOnScan,
+                    )
+                }
+            }
+
+            // --- General ----------------------------------------------------------------------
+            item {
+                SettingsSection("General", Icons.Rounded.Tune) {
+                    ChoiceRow(
+                        title = "Controls timeout",
+                        currentLabel = "${settings.controlsTimeoutSec}s",
+                        options = CONTROLS_TIMEOUT_OPTIONS,
+                        selected = settings.controlsTimeoutSec,
+                        optionLabel = { "${it}s" },
+                        onSelect = viewModel::setControlsTimeoutSec,
+                    )
+                }
+            }
+        }
+        }
+    }
+}
+
+// ---- Reusable building blocks -------------------------------------------------------------------
+
+/** A collapsible titled section with a rotating chevron. */
+@Composable
+private fun SettingsSection(
+    title: String,
+    icon: ImageVector,
+    content: @Composable () -> Unit,
+) {
+    var expanded by rememberSaveable(title) { mutableStateOf(false) }
+    val rotation by animateFloatAsState(if (expanded) 180f else 0f, label = "chevron")
+    Column {
+        ListItem(
+            leadingContent = { Icon(icon, contentDescription = null) },
+            headlineContent = {
+                Text(title, style = MaterialTheme.typography.titleMedium)
+            },
+            trailingContent = {
+                Icon(
+                    Icons.Rounded.ExpandMore,
+                    contentDescription = if (expanded) "Collapse" else "Expand",
+                    modifier = Modifier.rotate(rotation),
+                )
+            },
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+            modifier = Modifier.clickable { expanded = !expanded },
+        )
+        AnimatedVisibility(visible = expanded) {
+            Column { content() }
+        }
+    }
+}
+
+@Composable
+private fun SwitchRow(
+    title: String,
+    description: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    ListItem(
+        headlineContent = { Text(title) },
+        supportingContent = { Text(description) },
+        trailingContent = { Switch(checked = checked, onCheckedChange = onCheckedChange) },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        modifier = Modifier.clickable { onCheckedChange(!checked) },
+    )
+}
+
+/** A row showing the current value that opens a single-choice dialog when tapped. */
+@Composable
+private fun <T> ChoiceRow(
+    title: String,
+    currentLabel: String,
+    options: List<T>,
+    selected: T,
+    optionLabel: (T) -> String,
+    onSelect: (T) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    ListItem(
+        headlineContent = { Text(title) },
+        supportingContent = { Text(currentLabel) },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        modifier = Modifier.clickable { open = true },
+    )
+    if (open) {
+        AlertDialog(
+            onDismissRequest = { open = false },
+            confirmButton = { TextButton(onClick = { open = false }) { Text("Done") } },
+            title = { Text(title) },
+            text = {
+                Column {
+                    options.forEach { option ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .selectable(
+                                    selected = option == selected,
+                                    onClick = { onSelect(option); open = false },
+                                )
+                                .padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = option == selected, onClick = null)
+                            Text(optionLabel(option), modifier = Modifier.padding(start = 12.dp))
+                        }
+                    }
+                }
+            },
+        )
+    }
+}
+
+/**
+ * A row showing the current value that opens a single-choice popup when tapped, where each option
+ * carries its own description. Like [ChoiceRow] but for enums whose options need explaining.
+ */
+@Composable
+private fun <T> DescribedChoiceRow(
+    title: String,
+    description: String,
+    options: List<DescribedOption<T>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    val currentLabel = options.firstOrNull { it.value == selected }?.label.orEmpty()
+    ListItem(
+        headlineContent = { Text(title) },
+        supportingContent = { Text(currentLabel) },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        modifier = Modifier.clickable { open = true },
+    )
+    if (open) {
+        AlertDialog(
+            onDismissRequest = { open = false },
+            confirmButton = { TextButton(onClick = { open = false }) { Text("Done") } },
+            title = { Text(title) },
+            text = {
+                Column {
+                    Text(
+                        text = description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    )
+                    options.forEach { option ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .selectable(
+                                    selected = option.value == selected,
+                                    onClick = { onSelect(option.value); open = false },
+                                )
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            RadioButton(selected = option.value == selected, onClick = null)
+                            Column(Modifier.padding(start = 12.dp)) {
+                                Text(option.label)
+                                Text(
+                                    text = option.description,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+        )
+    }
+}
+
+/** A single option for [DescribedChoiceRow]: the backing [value], its [label], and a [description]. */
+private data class DescribedOption<T>(val value: T, val label: String, val description: String)
+
+/** Background mode as a single-choice popup with per-option descriptions. */
+@Composable
+private fun BackgroundModeRows(
+    selected: BackgroundMode,
+    onSelect: (BackgroundMode) -> Unit,
+) {
+    DescribedChoiceRow(
+        title = "Background mode",
+        description = "What playback does when you switch to another app.",
+        options = listOf(
+            DescribedOption(BackgroundMode.STOP, "Stop", "Pause playback when you leave the app."),
+            DescribedOption(BackgroundMode.BACKGROUND, "Play in background", "Keep audio playing with a media notification."),
+            DescribedOption(BackgroundMode.PIP, "Play in PIP mode", "Continue in a Picture-in-Picture window."),
+        ),
+        selected = selected,
+        onSelect = onSelect,
+    )
+}
+
+/** Hardware-acceleration profile as a single-choice popup with per-option descriptions. */
+@Composable
+private fun HardwareAccelerationRows(
+    selected: HardwareAcceleration,
+    onSelect: (HardwareAcceleration) -> Unit,
+) {
+    DescribedChoiceRow(
+        title = "Hardware acceleration",
+        description = "How videos are decoded. Changes apply to the next video you open.",
+        options = listOf(
+            DescribedOption(
+                HardwareAcceleration.AUTOMATIC, "Automatic",
+                "Recommended. Uses hardware decoding and automatically falls back when it fails.",
+            ),
+            DescribedOption(
+                HardwareAcceleration.FULL, "Full acceleration",
+                "Hardware decoding with direct-to-screen rendering. Fastest, lowest power.",
+            ),
+            DescribedOption(
+                HardwareAcceleration.DECODING, "Decoding only",
+                "Hardware decoding without direct rendering. Fixes glitches on some devices.",
+            ),
+            DescribedOption(
+                HardwareAcceleration.DISABLED, "Software (disabled)",
+                "Ignores hardware chips and decodes on the CPU. For legacy or problem files; slower.",
+            ),
+        ),
+        selected = selected,
+        onSelect = onSelect,
+    )
+}
+
+/** Disconnect action as a single-choice popup with per-option descriptions. */
+@Composable
+private fun DisconnectActionRows(
+    selected: DisconnectAction,
+    onSelect: (DisconnectAction) -> Unit,
+) {
+    DescribedChoiceRow(
+        title = "On external display / Cast disconnect",
+        description = "What to do when an HDMI cable is unplugged or a Cast session drops.",
+        options = DisconnectAction.entries.map {
+            DescribedOption(it, it.label, it.description)
+        },
+        selected = selected,
+        onSelect = onSelect,
+    )
+}
+
+@Composable
+private fun ThemeChipsRow(selected: ThemeMode, onSelect: (ThemeMode) -> Unit) {
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Text("Theme", style = MaterialTheme.typography.titleSmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+            ThemeMode.entries.forEach { mode ->
+                FilterChip(
+                    selected = mode == selected,
+                    onClick = { onSelect(mode) },
+                    label = { Text(mode.name.lowercase().replaceFirstChar { it.uppercase() }) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccentSwatchRow(selected: AccentColor, onSelect: (AccentColor) -> Unit) {
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Text("Accent color", style = MaterialTheme.typography.titleSmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 8.dp)) {
+            AccentColor.entries.forEach { accent ->
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(accent.seed)
+                        .border(
+                            width = if (accent == selected) 3.dp else 0.dp,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            shape = CircleShape,
+                        )
+                        .clickable { onSelect(accent) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (accent == selected) {
+                        Icon(Icons.Rounded.Check, contentDescription = accent.label, tint = Color.White)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** A row that opens a browsable device folder-tree; check folders to feed the library / autoscan. */
+@Composable
+private fun FolderPickerRow(
+    selected: Set<String>,
+    viewModel: SettingsViewModel,
+    onApply: (Set<String>) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    val summary = if (selected.isEmpty()) "All folders" else "${selected.size} folder(s) selected"
+    ListItem(
+        leadingContent = { Icon(Icons.Rounded.Folder, contentDescription = null) },
+        headlineContent = { Text("Media library folders") },
+        supportingContent = { Text("Choose which folders to include. $summary") },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        modifier = Modifier.clickable { open = true },
+    )
+    if (open) {
+        FolderTreeDialog(
+            initialSelection = selected,
+            viewModel = viewModel,
+            onApply = { onApply(it); open = false },
+            onDismiss = { open = false },
+        )
+    }
+}
+
+/**
+ * A folder-tree picker: starts at the device's storage volumes, drills into any folder, and lets the
+ * user check folders to include. Checked folders are scanned for new videos and shown under
+ * Browse → Favorites. The selection is applied atomically on "Apply".
+ */
+@Composable
+private fun FolderTreeDialog(
+    initialSelection: Set<String>,
+    viewModel: SettingsViewModel,
+    onApply: (Set<String>) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val volumes = remember { viewModel.storageVolumes() }
+    // Navigation stack of directories; empty = the volume chooser.
+    var path by remember { mutableStateOf<List<File>>(emptyList()) }
+    var working by remember { mutableStateOf(initialSelection) }
+
+    val current = path.lastOrNull()
+    var folders by remember { mutableStateOf<List<File>>(emptyList()) }
+    var loading by remember { mutableStateOf(false) }
+    LaunchedEffect(current) {
+        if (current != null) {
+            loading = true
+            folders = viewModel.listFolders(current)
+            loading = false
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = { TextButton(onClick = { onApply(working) }) { Text("Apply") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        title = { Text("Library folders") },
+        text = {
+            Column {
+                Text(
+                    "Checked folders are scanned for new videos and shown under Browse → Favorites. " +
+                        "Check none to include every folder.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                // Breadcrumb + up control.
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (current != null) {
+                        Icon(
+                            Icons.Rounded.ArrowUpward,
+                            contentDescription = "Up",
+                            modifier = Modifier.clickable { path = path.dropLast(1) }.size(22.dp),
+                        )
+                        Text(
+                            current.absolutePath,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            modifier = Modifier.padding(start = 8.dp),
+                        )
+                    } else {
+                        Text("Storage", style = MaterialTheme.typography.titleSmall)
+                    }
+                }
+                Box(Modifier.fillMaxWidth().heightIn(max = 360.dp).padding(top = 8.dp)) {
+                    when {
+                        loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                        current == null -> LazyColumn {
+                            items(volumes) { vol ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { path = listOf(vol.dir) }
+                                        .padding(vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        if (vol.removable) Icons.Rounded.SdCard else Icons.Rounded.Storage,
+                                        contentDescription = null,
+                                    )
+                                    Text(vol.label, modifier = Modifier.padding(start = 12.dp))
+                                }
+                            }
+                        }
+                        folders.isEmpty() -> Text(
+                            "No sub-folders here.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.align(Alignment.Center),
+                        )
+                        else -> LazyColumn {
+                            items(folders, key = { it.absolutePath }) { folder ->
+                                val checked = folder.absolutePath in working
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Checkbox(
+                                        checked = checked,
+                                        onCheckedChange = {
+                                            working = if (checked) working - folder.absolutePath
+                                            else working + folder.absolutePath
+                                        },
+                                    )
+                                    Text(
+                                        folder.name,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clickable { path = path + folder }
+                                            .padding(start = 8.dp, top = 12.dp, bottom = 12.dp),
+                                    )
+                                    Icon(
+                                        Icons.Rounded.ChevronRight,
+                                        contentDescription = "Open",
+                                        modifier = Modifier.clickable { path = path + folder },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+    )
+}

@@ -1,0 +1,236 @@
+package com.vibeon.player.ui.history
+
+import android.content.ContentUris
+import android.provider.MediaStore
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.vibeon.player.data.db.WatchHistoryEntity
+import com.vibeon.player.ui.components.VideoThumbnail
+import com.vibeon.player.ui.theme.VideoTitleTextStyle
+import java.io.File
+
+/**
+ * Watch History: a poster-wall timeline of everything watched, grouped into time buckets. Entries
+ * persist (with cached artwork) even after the source file is deleted; those are dimmed and tagged.
+ */
+@Composable
+fun HistoryScreen(
+    viewModel: HistoryViewModel,
+    onPlay: (WatchHistoryEntity) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val sections by viewModel.sections.collectAsStateWithLifecycle()
+    val totalWatchedMs by viewModel.totalWatchedMs.collectAsStateWithLifecycle()
+    var showClearDialog by remember { mutableStateOf(false) }
+    var pendingDelete by remember { mutableStateOf<WatchHistoryEntity?>(null) }
+
+    Column(modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Watch history",
+                style = MaterialTheme.typography.headlineLarge,
+            )
+            if (sections.isNotEmpty()) {
+                Text(
+                    text = "Clear history",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { showClearDialog = true }
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                )
+            }
+        }
+
+        // Centered hero stat: total time watched across the whole history. Hidden on the empty state.
+        if (sections.isNotEmpty()) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = formatWatchedTotal(totalWatchedMs),
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                    text = "Total watched",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        pendingDelete?.let { entity ->
+            AlertDialog(
+                onDismissRequest = { pendingDelete = null },
+                title = { Text("Remove from history?") },
+                text = { Text("\"${entity.title}\" will be removed from your watch history.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        viewModel.delete(entity)
+                        pendingDelete = null
+                    }) { Text("Remove") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingDelete = null }) { Text("Cancel") }
+                },
+            )
+        }
+
+        if (showClearDialog) {
+            AlertDialog(
+                onDismissRequest = { showClearDialog = false },
+                title = { Text("Clear watch history?") },
+                text = { Text("This removes every entry from your watch history. This can't be undone.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        viewModel.clearHistory()
+                        showClearDialog = false
+                    }) { Text("Clear") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showClearDialog = false }) { Text("Cancel") }
+                },
+            )
+        }
+
+        if (sections.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(
+                    "Nothing watched yet.",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            return@Column
+        }
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(110.dp),
+            contentPadding = PaddingValues(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            sections.forEach { section ->
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Text(
+                        text = section.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
+                    )
+                }
+                items(section.items, key = { it.entity.videoId }) { item ->
+                    HistoryCard(item, onPlay, onLongPress = { pendingDelete = it })
+                }
+            }
+        }
+    }
+}
+
+/** Compact human label for an aggregate watch total, e.g. "12h 34m", "45m", "0m". */
+private fun formatWatchedTotal(ms: Long): String {
+    val totalMin = (ms / 60_000).coerceAtLeast(0)
+    val h = totalMin / 60
+    val m = totalMin % 60
+    return when {
+        h > 0 -> "${h}h ${m}m"
+        m > 0 -> "${m}m"
+        else -> "0m"
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun HistoryCard(
+    item: HistoryItem,
+    onPlay: (WatchHistoryEntity) -> Unit,
+    onLongPress: (WatchHistoryEntity) -> Unit,
+) {
+    val entity = item.entity
+    // Artwork priority: the TMDB movie poster first, then the cached frame, else decode the live video
+    // via its MediaStore content URI (a raw File path isn't readable under scoped storage, so it must
+    // be the content:// URI — the same source the Videos grid decodes from). isPoster is true for the
+    // first two (still images loaded directly) and false for the content URI (a video frame to decode).
+    val thumbFile = entity.thumbPath?.let(::File)?.takeIf { it.exists() }
+    val contentUri = ContentUris.withAppendedId(
+        MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+        entity.videoId,
+    )
+    val art: Any
+    val isPoster: Boolean
+    when {
+        entity.posterUrl != null -> { art = entity.posterUrl; isPoster = true }
+        thumbFile != null -> { art = thumbFile; isPoster = true }
+        else -> { art = contentUri; isPoster = false }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.large)
+            .combinedClickable(
+                onClick = { if (item.available) onPlay(entity) },
+                onLongClick = { onLongPress(entity) },
+            )
+            .padding(4.dp),
+    ) {
+        Box {
+            VideoThumbnail(
+                uri = art,
+                isPoster = isPoster,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(2f / 3f)
+                    .clip(RoundedCornerShape(18.dp))
+                    .alpha(if (item.available) 1f else 0.45f),
+            )
+        }
+        Text(
+            text = entity.title,
+            style = VideoTitleTextStyle,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 6.dp, start = 2.dp, end = 2.dp),
+        )
+    }
+}

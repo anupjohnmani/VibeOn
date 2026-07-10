@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  PlayerView inflated by ImmersivePlayerScreen. The surface_type is set to texture_view (the only
+  way to choose the surface type — there is no runtime setter) so the video renders inside the
+  normal view hierarchy and animates smoothly during navigation transitions, instead of leaving a
+  frozen snapshot the way a SurfaceView does.
+-->
+<androidx.media3.ui.PlayerView
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/player_view"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    app:surface_type="texture_view"
+    app:use_controller="false" />

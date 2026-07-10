@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Base launch theme. Compose drives the real UI; this keeps a dark splash + system bars
+         consistent with the neon-dark brand before the first frame. -->
+    <style name="Theme.VibeOn" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">@color/neutral_dark_gray</item>
+        <item name="android:statusBarColor">@color/neutral_dark_gray</item>
+        <item name="android:navigationBarColor">@color/neutral_dark_gray</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+
+    <!-- Themed Context for the Cast MediaRouteButton (it needs a MediaRouter/AppCompat ancestor,
+         not our framework theme). Tints the cast glyph white to match the player's overlay icons.
+         MediaRouterThemeHelper picks a control colour by measuring contrast against the theme's
+         colorPrimary / colorBackground, and ColorUtils.calculateContrast crashes if either is
+         translucent — so both MUST be opaque here (they resolved to #0 by default, crashing the
+         button's constructor on every open). -->
+    <style name="Theme.VibeOn.CastButton" parent="Theme.MediaRouter">
+        <item name="mediaRouteButtonTint">#FFFFFFFF</item>
+        <item name="colorPrimary">@color/neutral_dark_gray</item>
+        <item name="colorPrimaryDark">@color/neutral_dark_gray</item>
+        <item name="android:colorBackground">@color/neutral_dark_gray</item>
+    </style>
+</resources>
