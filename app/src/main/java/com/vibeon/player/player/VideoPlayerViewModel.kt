@@ -705,7 +705,7 @@ class VideoPlayerViewModel(application: Application) : AndroidViewModel(applicat
         val wanted = saved.language?.let(Util::normalizeLanguageCode)
             ?.takeIf { it != C.LANGUAGE_UNDETERMINED }
         if (wanted != null) {
-            candidates.firstOrNull { Util.normalizeLanguageCode(it.second.language) == wanted }
+            candidates.firstOrNull { it.second.language?.let(Util::normalizeLanguageCode) == wanted }
                 ?.let { return it.first }
         }
         return saved.index?.let { candidates.getOrNull(it)?.first }
