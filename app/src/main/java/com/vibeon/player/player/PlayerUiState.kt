@@ -7,6 +7,12 @@ package com.vibeon.player.player
 data class TrackOption(val id: String, val label: String, val selected: Boolean)
 
 /**
+ * A selectable audio output route for the in-player picker. [id] is the system
+ * [android.media.AudioDeviceInfo] id, or null for the "Auto" entry (automatic system routing).
+ */
+data class AudioOutputOption(val id: Int?, val label: String, val selected: Boolean)
+
+/**
  * Immutable snapshot of everything the player UI needs to render. Exposed from
  * [VideoPlayerViewModel] as a single observable state object so Compose recomposes cleanly.
  */
@@ -36,6 +42,8 @@ data class PlayerUiState(
     // --- Embedded tracks exposed for the audio / subtitle pickers ------------------------------
     val audioTracks: List<TrackOption> = emptyList(),
     val subtitleTracks: List<TrackOption> = emptyList(),
+    /** Where local audio plays: "Auto" plus every connected output (speaker / TV / Bluetooth). */
+    val audioOutputs: List<AudioOutputOption> = emptyList(),
     // --- Google Cast ---------------------------------------------------------------------------
     /** True once a [com.google.android.gms.cast.framework.CastContext] exists (Play Services present). */
     val castAvailable: Boolean = false,

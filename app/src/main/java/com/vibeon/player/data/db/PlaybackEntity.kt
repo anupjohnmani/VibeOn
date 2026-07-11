@@ -18,6 +18,13 @@ data class PlaybackEntity(
     val audioLanguage: String? = null,
     /** Preferred subtitle language, or null when none was chosen / subtitles are off. */
     val subtitleLanguage: String? = null,
+    /**
+     * Position of the chosen audio track within the file's audio tracks. Restores the choice when
+     * the track carries no language tag (common in MKVs) or several tracks share a language.
+     */
+    val audioTrackIndex: Int? = null,
+    /** Position of the chosen subtitle track within the file's subtitle tracks (see above). */
+    val subtitleTrackIndex: Int? = null,
     /** True when the user explicitly turned subtitles off (distinct from "no preference"). */
     val subtitlesDisabled: Boolean = false,
     val updatedAt: Long = 0L,

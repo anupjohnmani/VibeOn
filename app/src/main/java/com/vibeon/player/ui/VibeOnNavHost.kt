@@ -8,6 +8,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -56,9 +57,21 @@ fun VibeOnNavHost(modifier: Modifier = Modifier) {
     val currentRoute = backStackEntry?.destination?.route
     val onTab = TopLevelDestination.entries.any { it.route == currentRoute }
 
+    // Bumped when the already-selected tab is re-tapped; each tab observes its own tick and
+    // scrolls back to the top.
+    val reselectTicks = remember { mutableStateMapOf<String, Int>() }
+
     Scaffold(
         modifier = modifier,
-        bottomBar = { if (onTab) VibeOnBottomBar(navController, currentRoute) },
+        bottomBar = {
+            if (onTab) {
+                VibeOnBottomBar(
+                    navController = navController,
+                    currentRoute = currentRoute,
+                    onReselect = { route -> reselectTicks[route] = (reselectTicks[route] ?: 0) + 1 },
+                )
+            }
+        },
     ) { innerPadding ->
         // The player route is full-bleed (it hides the system bars and draws into the cutout), so
         // the Scaffold's system-bar insets are applied per tab destination instead of globally.
@@ -85,6 +98,7 @@ fun VibeOnNavHost(modifier: Modifier = Modifier) {
                         title = "Movies",
                         emptyMessage = "No movies found.",
                         onPlay = onPlayLocal,
+                        scrollToTopTick = reselectTicks[TopLevelDestination.MOVIES.route] ?: 0,
                     )
                 }
             }
@@ -99,6 +113,7 @@ fun VibeOnNavHost(modifier: Modifier = Modifier) {
                         title = "TV Shows",
                         emptyMessage = "No TV shows found.",
                         onPlay = onPlayLocal,
+                        scrollToTopTick = reselectTicks[TopLevelDestination.TV_SHOWS.route] ?: 0,
                     )
                 }
             }
@@ -108,6 +123,7 @@ fun VibeOnNavHost(modifier: Modifier = Modifier) {
                 Box(Modifier.padding(innerPadding)) {
                     BrowseScreen(
                         viewModel = vm,
+                        scrollToTopTick = reselectTicks[TopLevelDestination.BROWSE.route] ?: 0,
                         onPlayFile = { file: File ->
                             navController.navigate(
                                 playerRoute(
@@ -132,6 +148,7 @@ fun VibeOnNavHost(modifier: Modifier = Modifier) {
                 Box(Modifier.padding(innerPadding)) {
                     HistoryScreen(
                         viewModel = vm,
+                        scrollToTopTick = reselectTicks[TopLevelDestination.HISTORY.route] ?: 0,
                         onPlay = { entry ->
                             navController.navigate(
                                 playerRoute(
@@ -148,7 +165,11 @@ fun VibeOnNavHost(modifier: Modifier = Modifier) {
             }
 
             composable(TopLevelDestination.SETTINGS.route) {
-                Box(Modifier.padding(innerPadding)) { SettingsScreen() }
+                Box(Modifier.padding(innerPadding)) {
+                    SettingsScreen(
+                        scrollToTopTick = reselectTicks[TopLevelDestination.SETTINGS.route] ?: 0,
+                    )
+                }
             }
 
             composable(
@@ -203,6 +224,7 @@ fun VibeOnNavHost(modifier: Modifier = Modifier) {
                     onSelectAudio = playerVm::selectAudioTrack,
                     onSelectSubtitle = playerVm::selectSubtitleTrack,
                     onDisableSubtitle = playerVm::disableSubtitles,
+                    onSelectAudioOutput = playerVm::selectAudioOutput,
                     onExternalDisplayDisconnected = playerVm::onExternalDisplayDisconnected,
                 )
             }

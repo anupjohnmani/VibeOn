@@ -26,7 +26,11 @@ enum class TopLevelDestination(val route: String, val label: String, val icon: I
 
 /** M3 bottom navigation bar shown on the top-level tabs (hidden on the player route). */
 @Composable
-fun VibeOnBottomBar(navController: NavController, currentRoute: String?) {
+fun VibeOnBottomBar(
+    navController: NavController,
+    currentRoute: String?,
+    onReselect: (String) -> Unit,
+) {
     NavigationBar {
         TopLevelDestination.entries.forEach { dest ->
             NavigationBarItem(
@@ -38,6 +42,9 @@ fun VibeOnBottomBar(navController: NavController, currentRoute: String?) {
                             launchSingleTop = true
                             restoreState = true
                         }
+                    } else {
+                        // Tapping the already-selected tab scrolls that tab back to the top.
+                        onReselect(dest.route)
                     }
                 },
                 icon = { Icon(dest.icon, contentDescription = dest.label) },

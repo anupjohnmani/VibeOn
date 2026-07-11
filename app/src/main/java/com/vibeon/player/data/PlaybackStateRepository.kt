@@ -26,6 +26,8 @@ class PlaybackStateRepository(private val dao: PlaybackDao) {
                 // Preserve the saved track choice — only the position fields are being updated here.
                 audioLanguage = existing?.audioLanguage,
                 subtitleLanguage = existing?.subtitleLanguage,
+                audioTrackIndex = existing?.audioTrackIndex,
+                subtitleTrackIndex = existing?.subtitleTrackIndex,
                 subtitlesDisabled = existing?.subtitlesDisabled ?: false,
                 updatedAt = System.currentTimeMillis(),
             ),
@@ -40,6 +42,8 @@ class PlaybackStateRepository(private val dao: PlaybackDao) {
         videoId: Long,
         audioLanguage: String?,
         subtitleLanguage: String?,
+        audioTrackIndex: Int?,
+        subtitleTrackIndex: Int?,
         subtitlesDisabled: Boolean,
     ) {
         val existing = dao.get(videoId)
@@ -51,6 +55,8 @@ class PlaybackStateRepository(private val dao: PlaybackDao) {
                 isPlayed = existing?.isPlayed ?: false,
                 audioLanguage = audioLanguage,
                 subtitleLanguage = subtitleLanguage,
+                audioTrackIndex = audioTrackIndex,
+                subtitleTrackIndex = subtitleTrackIndex,
                 subtitlesDisabled = subtitlesDisabled,
                 updatedAt = System.currentTimeMillis(),
             ),

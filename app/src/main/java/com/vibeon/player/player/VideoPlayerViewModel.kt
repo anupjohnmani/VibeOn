@@ -17,6 +17,7 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.media3.cast.CastPlayer
 import androidx.media3.cast.SessionAvailabilityListener
 import androidx.media3.session.MediaController
@@ -47,6 +48,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -101,10 +103,22 @@ class VideoPlayerViewModel(application: Application) : AndroidViewModel(applicat
     private var currentTracks: Tracks = Tracks.EMPTY
 
     // The user's current audio/subtitle choice for the playing video, mirrored to the DB so resume
-    // can restore it. Persisted as language codes (stable across sessions); reset on each open.
+    // can restore it. Persisted as a language code plus the track's position within its type: the
+    // language survives re-muxes, while the position restores untagged tracks (language null/"und",
+    // common in MKVs) and disambiguates same-language duplicates. Reset on each open.
     private var selectedAudioLanguage: String? = null
     private var selectedSubtitleLanguage: String? = null
+    private var selectedAudioIndex: Int? = null
+    private var selectedSubtitleIndex: Int? = null
     private var subtitlesDisabled: Boolean = false
+
+    /** A persisted track choice queued until the opened item's tracks are read. */
+    private data class SavedTrack(val language: String?, val index: Int?)
+
+    // Saved choices waiting to be applied as explicit overrides once onTracksChanged delivers the
+    // item's tracks. Cleared after the first resolution attempt (or by a manual user selection).
+    private var pendingAudioRestore: SavedTrack? = null
+    private var pendingSubtitleRestore: SavedTrack? = null
 
     /**
      * One-shot guard so the end-of-playback handler runs exactly once per video. It also tells
@@ -153,6 +167,7 @@ class VideoPlayerViewModel(application: Application) : AndroidViewModel(applicat
                     subtitleTracks = tracks.toOptions(C.TRACK_TYPE_TEXT),
                 )
             }
+            restorePendingTrackSelections(tracks)
         }
     }
 
@@ -356,6 +371,20 @@ class VideoPlayerViewModel(application: Application) : AndroidViewModel(applicat
             pendingOpen?.let { req -> applyOpen(req); pendingOpen = null }
         }, ContextCompat.getMainExecutor(application))
 
+        // Mirror the available audio output devices + the pinned choice into the UI state, with a
+        // leading "Auto" entry for automatic system routing. Reacts live to connect/disconnect.
+        viewModelScope.launch {
+            combine(
+                AudioOutputController.devices,
+                AudioOutputController.selectedId,
+            ) { devices, selected ->
+                buildList {
+                    add(AudioOutputOption(id = null, label = "Auto", selected = selected == null))
+                    devices.forEach { add(AudioOutputOption(it.id, it.label, it.id == selected)) }
+                }
+            }.collect { outputs -> _ui.update { it.copy(audioOutputs = outputs) } }
+        }
+
         // Mirror playback-related settings into the UI state so the controls + gestures react live.
         viewModelScope.launch {
             settingsRepo.settings.collect { s ->
@@ -398,7 +427,11 @@ class VideoPlayerViewModel(application: Application) : AndroidViewModel(applicat
         completionHandled = false
         selectedAudioLanguage = null
         selectedSubtitleLanguage = null
+        selectedAudioIndex = null
+        selectedSubtitleIndex = null
         subtitlesDisabled = false
+        pendingAudioRestore = null
+        pendingSubtitleRestore = null
         _ui.update {
             it.copy(
                 title = req.title,
@@ -528,19 +561,33 @@ class VideoPlayerViewModel(application: Application) : AndroidViewModel(applicat
         settingsRepo.setDefaultAspectRatio(mode)
     }
 
+    /**
+     * Pins local audio to an output device (phone speaker, HDMI/TV, Bluetooth, …), or restores
+     * automatic system routing when [deviceId] is null. No-op while casting — the receiver plays
+     * the audio there, not the phone.
+     */
+    fun selectAudioOutput(deviceId: Int?) {
+        if (_ui.value.isCasting) return
+        AudioOutputController.select(deviceId)
+    }
+
     /** Switches the active audio track. [id] is a "groupIndex:trackIndex" from [TrackOption]. */
     fun selectAudioTrack(id: String) {
         if (_ui.value.isCasting) return
+        pendingAudioRestore = null // a manual pick always beats a queued restore
         applyOverride(id, C.TRACK_TYPE_AUDIO)
-        selectedAudioLanguage = languageForTrack(id)
+        selectedAudioLanguage = taggedLanguageForTrack(id)
+        selectedAudioIndex = _ui.value.audioTracks.indexOfFirst { it.id == id }.takeIf { it >= 0 }
         persistTrackPreferences()
     }
 
     /** Switches the active subtitle track (and enables text rendering). */
     fun selectSubtitleTrack(id: String) {
         if (_ui.value.isCasting) return
+        pendingSubtitleRestore = null
         applyOverride(id, C.TRACK_TYPE_TEXT)
-        selectedSubtitleLanguage = languageForTrack(id)
+        selectedSubtitleLanguage = taggedLanguageForTrack(id)
+        selectedSubtitleIndex = _ui.value.subtitleTracks.indexOfFirst { it.id == id }.takeIf { it >= 0 }
         subtitlesDisabled = false
         persistTrackPreferences()
     }
@@ -549,11 +596,13 @@ class VideoPlayerViewModel(application: Application) : AndroidViewModel(applicat
     fun disableSubtitles() {
         if (_ui.value.isCasting) return
         val c = controller ?: return
+        pendingSubtitleRestore = null
         c.trackSelectionParameters = c.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_TEXT)
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
             .build()
         selectedSubtitleLanguage = null
+        selectedSubtitleIndex = null
         subtitlesDisabled = true
         persistTrackPreferences()
     }
@@ -569,22 +618,42 @@ class VideoPlayerViewModel(application: Application) : AndroidViewModel(applicat
             .build()
     }
 
-    /** The language code of the track referenced by a "groupIndex:trackIndex" id, or null. */
-    private fun languageForTrack(id: String): String? {
+    /**
+     * The language code of the track referenced by a "groupIndex:trackIndex" id, or null when the
+     * track is untagged ("und"/blank) — those selections are persisted by position instead.
+     */
+    private fun taggedLanguageForTrack(id: String): String? {
         val (groupIndex, trackIndex) = id.split(":").let { it[0].toInt() to it[1].toInt() }
         return currentTracks.groups.getOrNull(groupIndex)?.getTrackFormat(trackIndex)?.language
+            ?.takeIf { Util.normalizeLanguageCode(it) != C.LANGUAGE_UNDETERMINED }
     }
 
     /**
      * On a freshly opened item, clears any stale per-track overrides from the previous video, then
-     * (when resuming) re-applies the user's saved audio/subtitle language as preferred-language
-     * parameters — which Media3 honours automatically once the tracks are read. Also mirrors the
-     * choice into the in-memory state so a later [persistTrackPreferences] keeps it.
+     * (when resuming) restores the user's saved audio/subtitle choice two ways: the saved languages
+     * are set as preferred-language parameters (an immediate hint Media3 honours for tagged tracks),
+     * and the full choices are queued in [pendingAudioRestore]/[pendingSubtitleRestore] to be applied
+     * as explicit overrides in [restorePendingTrackSelections] once the item's tracks are read —
+     * which also covers untagged tracks and same-language duplicates that the language parameters
+     * alone cannot restore. Also mirrors the choice into the in-memory state so a later
+     * [persistTrackPreferences] keeps it.
      */
     private fun applySavedTrackPreferences(c: MediaController, saved: PlaybackEntity?) {
         selectedAudioLanguage = saved?.audioLanguage
         selectedSubtitleLanguage = saved?.subtitleLanguage
+        selectedAudioIndex = saved?.audioTrackIndex
+        selectedSubtitleIndex = saved?.subtitleTrackIndex
         subtitlesDisabled = saved?.subtitlesDisabled == true
+        pendingAudioRestore =
+            if (saved != null && (saved.audioLanguage != null || saved.audioTrackIndex != null)) {
+                SavedTrack(saved.audioLanguage, saved.audioTrackIndex)
+            } else null
+        pendingSubtitleRestore =
+            if (saved != null && !subtitlesDisabled &&
+                (saved.subtitleLanguage != null || saved.subtitleTrackIndex != null)
+            ) {
+                SavedTrack(saved.subtitleLanguage, saved.subtitleTrackIndex)
+            } else null
         c.trackSelectionParameters = c.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
             .clearOverridesOfType(C.TRACK_TYPE_TEXT)
@@ -594,15 +663,65 @@ class VideoPlayerViewModel(application: Application) : AndroidViewModel(applicat
             .build()
     }
 
+    /**
+     * Applies queued saved track choices as explicit overrides once the opened item's tracks are
+     * known. Each choice resolves to a concrete track by language first (normalized comparison),
+     * falling back to the saved position within the type; unresolvable choices leave Media3's
+     * default selection in place. Runs at most once per type per opened item.
+     */
+    private fun restorePendingTrackSelections(tracks: Tracks) {
+        if (_ui.value.isCasting) return
+        pendingAudioRestore?.let { saved ->
+            val candidates = supportedTracksOf(tracks, C.TRACK_TYPE_AUDIO)
+            if (candidates.isNotEmpty()) {
+                pendingAudioRestore = null
+                resolveSavedTrack(candidates, saved)?.let { applyOverride(it, C.TRACK_TYPE_AUDIO) }
+            }
+        }
+        pendingSubtitleRestore?.let { saved ->
+            val candidates = supportedTracksOf(tracks, C.TRACK_TYPE_TEXT)
+            if (candidates.isNotEmpty()) {
+                pendingSubtitleRestore = null
+                resolveSavedTrack(candidates, saved)?.let { applyOverride(it, C.TRACK_TYPE_TEXT) }
+            }
+        }
+    }
+
+    /** All supported tracks of [type] as ("groupIndex:trackIndex" id, format), in option order. */
+    private fun supportedTracksOf(tracks: Tracks, type: Int): List<Pair<String, Format>> {
+        val out = mutableListOf<Pair<String, Format>>()
+        tracks.groups.forEachIndexed { groupIndex, group ->
+            if (group.type != type) return@forEachIndexed
+            for (trackIndex in 0 until group.length) {
+                if (!group.isTrackSupported(trackIndex)) continue
+                out += "$groupIndex:$trackIndex" to group.getTrackFormat(trackIndex)
+            }
+        }
+        return out
+    }
+
+    /** Resolves a [SavedTrack] against [candidates]: language match first, else saved position. */
+    private fun resolveSavedTrack(candidates: List<Pair<String, Format>>, saved: SavedTrack): String? {
+        val wanted = saved.language?.let(Util::normalizeLanguageCode)
+            ?.takeIf { it != C.LANGUAGE_UNDETERMINED }
+        if (wanted != null) {
+            candidates.firstOrNull { Util.normalizeLanguageCode(it.second.language) == wanted }
+                ?.let { return it.first }
+        }
+        return saved.index?.let { candidates.getOrNull(it)?.first }
+    }
+
     /** Persists the current audio/subtitle choice for the playing video (survives screen close). */
     private fun persistTrackPreferences() {
         if (currentVideoId < 0) return
         val id = currentVideoId
         val audio = selectedAudioLanguage
         val subtitle = selectedSubtitleLanguage
+        val audioIndex = selectedAudioIndex
+        val subtitleIndex = selectedSubtitleIndex
         val disabled = subtitlesDisabled
         viewModelScope.launch(NonCancellable) {
-            playbackRepo.saveTrackPreferences(id, audio, subtitle, disabled)
+            playbackRepo.saveTrackPreferences(id, audio, subtitle, audioIndex, subtitleIndex, disabled)
         }
     }
 

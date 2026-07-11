@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [PlaybackEntity::class, PosterEntity::class, WatchHistoryEntity::class],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
 abstract class VibeOnDatabase : RoomDatabase() {
@@ -77,13 +77,24 @@ abstract class VibeOnDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v5 → v6: also save each chosen track's position within its type, so the choice can be
+         * restored for untagged tracks (no language) and same-language duplicates.
+         */
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `playback_state` ADD COLUMN `audioTrackIndex` INTEGER")
+                db.execSQL("ALTER TABLE `playback_state` ADD COLUMN `subtitleTrackIndex` INTEGER")
+            }
+        }
+
         fun get(context: Context): VibeOnDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
                     context.applicationContext,
                     VibeOnDatabase::class.java,
                     "vibeon.db",
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build()
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).build()
                     .also { instance = it }
             }
     }

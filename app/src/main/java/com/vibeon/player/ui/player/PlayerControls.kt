@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.vibeon.player.player.AspectRatioMode
+import com.vibeon.player.player.AudioOutputOption
 import com.vibeon.player.player.PlayerUiState
 import com.vibeon.player.player.TrackOption
 
@@ -77,6 +78,7 @@ fun PlayerControls(
     onSelectAudio: (String) -> Unit,
     onSelectSubtitle: (String) -> Unit,
     onDisableSubtitle: () -> Unit,
+    onSelectAudioOutput: (Int?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -165,8 +167,14 @@ fun PlayerControls(
                 onSelected = onAspectRatioSelected,
             )
 
-            // 5. Overflow menu (playback speed + future features).
-            OverflowMenuButton(speed = state.playbackSpeed, onSpeedSelected = onSpeedSelected)
+            // 5. Overflow menu (playback speed, audio output + future features).
+            OverflowMenuButton(
+                speed = state.playbackSpeed,
+                onSpeedSelected = onSpeedSelected,
+                audioOutputs = state.audioOutputs,
+                isCasting = state.isCasting,
+                onSelectAudioOutput = onSelectAudioOutput,
+            )
         }
     }
 }
@@ -291,11 +299,17 @@ private fun AspectRatioControl(
 }
 
 /**
- * Overflow (3-dot) menu. Currently hosts the playback-speed presets; a disabled placeholder marks
- * where future features will be added.
+ * Overflow (3-dot) menu. Hosts the playback-speed presets and the audio-output picker ("Auto" +
+ * every connected output device); a disabled placeholder marks where future features will be added.
  */
 @Composable
-private fun OverflowMenuButton(speed: Float, onSpeedSelected: (Float) -> Unit) {
+private fun OverflowMenuButton(
+    speed: Float,
+    onSpeedSelected: (Float) -> Unit,
+    audioOutputs: List<AudioOutputOption>,
+    isCasting: Boolean,
+    onSelectAudioOutput: (Int?) -> Unit,
+) {
     var expanded by remember { mutableStateOf(false) }
     Box {
         FilledIconButton(onClick = { expanded = true }, modifier = Modifier.size(ControlButtonSize)) {
@@ -314,6 +328,23 @@ private fun OverflowMenuButton(speed: Float, onSpeedSelected: (Float) -> Unit) {
                     onClick = { onSpeedSelected(preset); expanded = false },
                 )
             }
+
+            HorizontalDivider()
+
+            MenuHeader("Audio output")
+            if (isCasting) {
+                // While casting, audio plays on the receiver; local routing doesn't apply.
+                DropdownMenuItem(text = { Text("Playing on Cast device") }, enabled = false, onClick = {})
+            } else {
+                audioOutputs.forEach { option ->
+                    DropdownMenuItem(
+                        text = { Text(option.label) },
+                        trailingIcon = { if (option.selected) Icon(Icons.Rounded.Check, contentDescription = "Selected") },
+                        onClick = { onSelectAudioOutput(option.id); expanded = false },
+                    )
+                }
+            }
+
             HorizontalDivider()
             DropdownMenuItem(text = { Text("More features coming soon") }, enabled = false, onClick = {})
         }

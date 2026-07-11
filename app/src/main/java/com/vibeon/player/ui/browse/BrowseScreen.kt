@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -56,6 +57,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vibeon.player.data.StorageVolume
 import com.vibeon.player.data.network.MediaNode
 import com.vibeon.player.data.network.MediaServer
+import com.vibeon.player.ui.ScrollToTopEffect
 import com.vibeon.player.ui.components.VideoThumbnail
 import com.vibeon.player.ui.theme.VideoTitleTextStyle
 import java.io.File
@@ -70,6 +72,7 @@ fun BrowseScreen(
     onPlayFile: (File) -> Unit,
     onPlayStream: (url: String, title: String) -> Unit,
     modifier: Modifier = Modifier,
+    scrollToTopTick: Int = 0,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
 
@@ -103,9 +106,10 @@ fun BrowseScreen(
         Box(Modifier.fillMaxSize()) {
             when {
                 state.isLoading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-                state.isHome -> HomeSections(state, viewModel, onPlayFile)
-                state.location is BrowseLocation.Network -> NetworkListing(state, viewModel, onPlayStream)
-                else -> LocalListing(state, viewModel, onPlayFile)
+                state.isHome -> HomeSections(state, viewModel, onPlayFile, scrollToTopTick)
+                state.location is BrowseLocation.Network ->
+                    NetworkListing(state, viewModel, onPlayStream, scrollToTopTick)
+                else -> LocalListing(state, viewModel, onPlayFile, scrollToTopTick)
             }
         }
     }
@@ -116,8 +120,11 @@ private fun HomeSections(
     state: BrowseUiState,
     viewModel: BrowseViewModel,
     onPlayFile: (File) -> Unit,
+    scrollToTopTick: Int,
 ) {
     var showAddServer by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    ScrollToTopEffect(scrollToTopTick) { listState.animateScrollToItem(0) }
 
     if (showAddServer) {
         AddServerDialog(
@@ -131,6 +138,7 @@ private fun HomeSections(
     }
 
     LazyColumn(
+        state = listState,
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -251,12 +259,16 @@ private fun LocalListing(
     state: BrowseUiState,
     viewModel: BrowseViewModel,
     onPlayFile: (File) -> Unit,
+    scrollToTopTick: Int,
 ) {
     if (state.folders.isEmpty() && state.videos.isEmpty()) {
         EmptyHere()
         return
     }
+    val listState = rememberLazyListState()
+    ScrollToTopEffect(scrollToTopTick) { listState.animateScrollToItem(0) }
     LazyColumn(
+        state = listState,
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -274,12 +286,16 @@ private fun NetworkListing(
     state: BrowseUiState,
     viewModel: BrowseViewModel,
     onPlayStream: (String, String) -> Unit,
+    scrollToTopTick: Int,
 ) {
     if (state.netContainers.isEmpty() && state.netItems.isEmpty()) {
         EmptyHere()
         return
     }
+    val listState = rememberLazyListState()
+    ScrollToTopEffect(scrollToTopTick) { listState.animateScrollToItem(0) }
     LazyColumn(
+        state = listState,
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {

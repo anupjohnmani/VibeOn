@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -65,6 +66,7 @@ import com.vibeon.player.data.DisconnectAction
 import com.vibeon.player.data.SKIP_OPTIONS
 import com.vibeon.player.player.AspectRatioMode
 import com.vibeon.player.player.HardwareAcceleration
+import com.vibeon.player.ui.ScrollToTopEffect
 import com.vibeon.player.ui.theme.AccentColor
 import com.vibeon.player.ui.theme.ThemeMode
 import com.vibeon.player.ui.theme.scaled
@@ -75,8 +77,11 @@ import java.io.File
 fun SettingsScreen(
     modifier: Modifier = Modifier,
     viewModel: SettingsViewModel = viewModel(),
+    scrollToTopTick: Int = 0,
 ) {
     val settings by viewModel.state.collectAsStateWithLifecycle()
+    val listState = rememberLazyListState()
+    ScrollToTopEffect(scrollToTopTick) { listState.animateScrollToItem(0) }
 
     Column(modifier.fillMaxSize()) {
         // Header at full size to match the other tabs; the body below is rendered 15% smaller.
@@ -91,7 +96,7 @@ fun SettingsScreen(
             shapes = MaterialTheme.shapes,
             typography = MaterialTheme.typography.scaled(0.85f),
         ) {
-        LazyColumn {
+        LazyColumn(state = listState) {
             // --- Playback ---------------------------------------------------------------------
             item {
                 SettingsSection("Playback", Icons.Rounded.PlayCircle) {

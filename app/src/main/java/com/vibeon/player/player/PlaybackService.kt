@@ -20,6 +20,8 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         val player = PlayerFactory.build(this).apply { playWhenReady = true }
+        // Register the player for user-selectable audio output routing (speaker / TV / Bluetooth).
+        AudioOutputController.attach(player)
         mediaSession = MediaSession.Builder(this, player).build()
     }
 
@@ -37,6 +39,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        AudioOutputController.detach()
         mediaSession?.run {
             player.release()
             release()

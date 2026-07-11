@@ -128,6 +128,7 @@ fun ImmersivePlayerScreen(
     onSelectAudio: (String) -> Unit,
     onSelectSubtitle: (String) -> Unit,
     onDisableSubtitle: () -> Unit,
+    onSelectAudioOutput: (Int?) -> Unit,
     onExternalDisplayDisconnected: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -692,6 +693,7 @@ fun ImmersivePlayerScreen(
                     onSelectAudio = onSelectAudio,
                     onSelectSubtitle = onSelectSubtitle,
                     onDisableSubtitle = onDisableSubtitle,
+                    onSelectAudioOutput = onSelectAudioOutput,
                 )
             }
         }

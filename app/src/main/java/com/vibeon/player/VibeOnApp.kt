@@ -4,7 +4,9 @@ import android.app.Application
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.decode.VideoFrameDecoder
+import androidx.media3.common.util.UnstableApi
 import com.vibeon.player.player.AudioEnhancerController
+import com.vibeon.player.player.AudioOutputController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -19,9 +21,12 @@ class VibeOnApp : Application(), ImageLoaderFactory {
     /** Long-lived scope for app-wide background work (e.g. observing settings for the audio enhancer). */
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+    @androidx.annotation.OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
         AudioEnhancerController.start(this, appScope)
+        // Watches audio output devices (speaker / HDMI / Bluetooth) for the player's output picker.
+        AudioOutputController.start(this)
     }
 
     override fun newImageLoader(): ImageLoader =

@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
@@ -37,6 +38,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vibeon.player.data.db.WatchHistoryEntity
+import com.vibeon.player.ui.ScrollToTopEffect
 import com.vibeon.player.ui.components.VideoThumbnail
 import com.vibeon.player.ui.theme.VideoTitleTextStyle
 import java.io.File
@@ -50,6 +52,7 @@ fun HistoryScreen(
     viewModel: HistoryViewModel,
     onPlay: (WatchHistoryEntity) -> Unit,
     modifier: Modifier = Modifier,
+    scrollToTopTick: Int = 0,
 ) {
     val sections by viewModel.sections.collectAsStateWithLifecycle()
     val totalWatchedMs by viewModel.totalWatchedMs.collectAsStateWithLifecycle()
@@ -143,7 +146,10 @@ fun HistoryScreen(
             }
             return@Column
         }
+        val gridState = rememberLazyGridState()
+        ScrollToTopEffect(scrollToTopTick) { gridState.animateScrollToItem(0) }
         LazyVerticalGrid(
+            state = gridState,
             columns = GridCells.Adaptive(110.dp),
             contentPadding = PaddingValues(16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),

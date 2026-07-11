@@ -15,7 +15,9 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -45,6 +47,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vibeon.player.data.DisplayMode
 import com.vibeon.player.data.LocalVideoItem
 import com.vibeon.player.data.SortOrder
+import com.vibeon.player.ui.ScrollToTopEffect
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -54,6 +57,7 @@ fun VideosScreen(
     emptyMessage: String,
     onPlay: (LocalVideoItem, Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    scrollToTopTick: Int = 0,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val dialog by viewModel.dialog.collectAsStateWithLifecycle()
@@ -98,8 +102,9 @@ fun VideosScreen(
                         )
                     }
 
-                state.displayMode == DisplayMode.GRID -> VideosGrid(state, viewModel, onPlay)
-                else -> VideosList(state, viewModel, onPlay)
+                state.displayMode == DisplayMode.GRID ->
+                    VideosGrid(state, viewModel, onPlay, scrollToTopTick)
+                else -> VideosList(state, viewModel, onPlay, scrollToTopTick)
             }
         }
     }
@@ -254,8 +259,12 @@ private fun VideosGrid(
     state: VideosUiState,
     viewModel: VideosViewModel,
     onPlay: (LocalVideoItem, Boolean) -> Unit,
+    scrollToTopTick: Int,
 ) {
+    val gridState = rememberLazyGridState()
+    ScrollToTopEffect(scrollToTopTick) { gridState.animateScrollToItem(0) }
     LazyVerticalGrid(
+        state = gridState,
         columns = GridCells.Adaptive(180.dp),
         contentPadding = PaddingValues(16.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -300,8 +309,12 @@ private fun VideosList(
     state: VideosUiState,
     viewModel: VideosViewModel,
     onPlay: (LocalVideoItem, Boolean) -> Unit,
+    scrollToTopTick: Int,
 ) {
+    val listState = rememberLazyListState()
+    ScrollToTopEffect(scrollToTopTick) { listState.animateScrollToItem(0) }
     LazyColumn(
+        state = listState,
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
