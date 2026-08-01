@@ -58,6 +58,7 @@ import com.vibeon.player.data.StorageVolume
 import com.vibeon.player.data.network.MediaNode
 import com.vibeon.player.data.network.MediaServer
 import com.vibeon.player.ui.ScrollToTopEffect
+import com.vibeon.player.ui.components.SettingsAction
 import com.vibeon.player.ui.components.VideoThumbnail
 import com.vibeon.player.ui.theme.VideoTitleTextStyle
 import java.io.File
@@ -71,6 +72,7 @@ fun BrowseScreen(
     viewModel: BrowseViewModel,
     onPlayFile: (File) -> Unit,
     onPlayStream: (url: String, title: String) -> Unit,
+    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
     scrollToTopTick: Int = 0,
 ) {
@@ -80,9 +82,9 @@ fun BrowseScreen(
     BackHandler(enabled = !state.isHome) { viewModel.navigateUp() }
 
     Column(modifier.fillMaxSize()) {
-        // Header: title + up control (hidden at Home).
+        // Header: title + up control (hidden at Home), with Settings pinned to the right.
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -100,7 +102,9 @@ fun BrowseScreen(
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
+            SettingsAction(onOpenSettings)
         }
 
         Box(Modifier.fillMaxSize()) {

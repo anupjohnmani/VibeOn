@@ -141,6 +141,8 @@ class WatchHistoryRepository(
                 title = parsed.title,
                 status = PosterEntity.STATUS_MATCHED,
                 updatedAt = System.currentTimeMillis(),
+                // Stamp the name this matched, so a later rename re-triggers the library lookup.
+                fileName = displayName,
             ),
         )
         return url
@@ -200,7 +202,8 @@ class WatchHistoryRepository(
         }.getOrNull()
     }
 
-    private companion object {
-        const val KEY_TOTAL_WATCHED_MS = "stats_total_watched_ms"
+    companion object {
+        /** Shared with the backup export/import, which carries the lifetime total across devices. */
+        internal const val KEY_TOTAL_WATCHED_MS = "stats_total_watched_ms"
     }
 }

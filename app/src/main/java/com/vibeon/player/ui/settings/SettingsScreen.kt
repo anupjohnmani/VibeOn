@@ -1,5 +1,7 @@
 package com.vibeon.player.ui.settings
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -20,6 +22,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -37,6 +40,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -66,30 +70,40 @@ import com.vibeon.player.data.DisconnectAction
 import com.vibeon.player.data.SKIP_OPTIONS
 import com.vibeon.player.player.AspectRatioMode
 import com.vibeon.player.player.HardwareAcceleration
-import com.vibeon.player.ui.ScrollToTopEffect
 import com.vibeon.player.ui.theme.AccentColor
 import com.vibeon.player.ui.theme.ThemeMode
 import com.vibeon.player.ui.theme.scaled
 import java.io.File
+import java.text.DateFormat
+import java.util.Date
 
-/** Four-section settings screen. Each section is a collapsible group of rows. */
+/**
+ * Four-section settings screen. Each section is a collapsible group of rows. Reached from the gear
+ * icon in the library headers rather than a tab, so it owns a back arrow via [onBack].
+ */
 @Composable
 fun SettingsScreen(
+    onBack: () -> Unit,
     modifier: Modifier = Modifier,
     viewModel: SettingsViewModel = viewModel(),
-    scrollToTopTick: Int = 0,
 ) {
     val settings by viewModel.state.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
-    ScrollToTopEffect(scrollToTopTick) { listState.animateScrollToItem(0) }
 
     Column(modifier.fillMaxSize()) {
         // Header at full size to match the other tabs; the body below is rendered 15% smaller.
-        Text(
-            text = "Settings",
-            style = MaterialTheme.typography.headlineLarge,
-            modifier = Modifier.padding(16.dp),
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+            }
+            Text(
+                text = "Settings",
+                style = MaterialTheme.typography.headlineLarge,
+            )
+        }
         // Render the rest of the tab 15% smaller by scaling the type scale for this subtree only.
         MaterialTheme(
             colorScheme = MaterialTheme.colorScheme,
@@ -222,6 +236,7 @@ fun SettingsScreen(
                         optionLabel = { "${it}s" },
                         onSelect = viewModel::setControlsTimeoutSec,
                     )
+                    BackupRestoreRows(viewModel)
                 }
             }
         }
@@ -276,6 +291,109 @@ private fun SwitchRow(
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         modifier = Modifier.clickable { onCheckedChange(!checked) },
     )
+}
+
+/** A tappable row that kicks off a one-shot action rather than editing a value. */
+@Composable
+private fun ActionRow(
+    title: String,
+    description: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    ListItem(
+        headlineContent = { Text(title) },
+        supportingContent = { Text(description) },
+        trailingContent = { Icon(Icons.Rounded.ChevronRight, contentDescription = null) },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        modifier = Modifier.clickable(enabled = enabled, onClick = onClick),
+    )
+}
+
+/**
+ * Backup & restore for the Watch History and Watch List, as one JSON document, through the system
+ * save/open dialogs. Those list every storage provider on the device, so a backup can be saved
+ * straight into Google Drive (or Dropbox, OneDrive, an SD card…) when that app is installed, and
+ * otherwise saved locally and uploaded by hand later.
+ *
+ * Restores merge (newest entry wins), never replace, so importing an old or duplicate file can't
+ * lose anything and needs no scary confirmation.
+ */
+@Composable
+private fun BackupRestoreRows(viewModel: SettingsViewModel) {
+    val backup by viewModel.backup.collectAsStateWithLifecycle()
+
+    val saveFile = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri -> uri?.let(viewModel::backupToFile) }
+
+    // Deliberately unfiltered: providers report backup files as anything from application/json to
+    // octet-stream, and a mime filter that guesses wrong hides the very file being looked for.
+    // Picking a non-backup is caught on parse and reported.
+    val openFile = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri -> uri?.let(viewModel::restoreFromFile) }
+
+    ActionRow(
+        title = "Back up watch history & watch list",
+        description = "Save them to a file. Pick a folder on this device, or your Google Drive if " +
+            "the Drive app is installed — you can also upload the saved file to Drive later.",
+        enabled = !backup.busy,
+        onClick = { saveFile.launch(viewModel.defaultBackupFileName()) },
+    )
+    ActionRow(
+        title = "Restore from a backup file",
+        description = "Pick a VibeOn backup, from this device or a cloud folder. Its entries are " +
+            "merged into what's here now — nothing is overwritten unless it's older.",
+        enabled = !backup.busy,
+        onClick = { openFile.launch(arrayOf("*/*")) },
+    )
+    BackupStatus(backup)
+}
+
+/** Progress, the outcome of the last transfer, and when the most recent backup ran. */
+@Composable
+private fun BackupStatus(state: BackupUiState) {
+    Column(
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (state.busy) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                Text(
+                    text = "Working…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        state.message?.let { message ->
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (state.isError) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.primary
+                },
+            )
+        }
+        if (state.lastBackupAt > 0L) {
+            val stamp = remember(state.lastBackupAt) {
+                DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
+                    .format(Date(state.lastBackupAt))
+            }
+            Text(
+                text = "Last backup: $stamp",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
 }
 
 /** A row showing the current value that opens a single-choice dialog when tapped. */

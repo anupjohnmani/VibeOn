@@ -48,6 +48,7 @@ import com.vibeon.player.data.DisplayMode
 import com.vibeon.player.data.LocalVideoItem
 import com.vibeon.player.data.SortOrder
 import com.vibeon.player.ui.ScrollToTopEffect
+import com.vibeon.player.ui.components.SettingsAction
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -56,6 +57,7 @@ fun VideosScreen(
     title: String,
     emptyMessage: String,
     onPlay: (LocalVideoItem, Boolean) -> Unit,
+    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
     scrollToTopTick: Int = 0,
 ) {
@@ -64,11 +66,17 @@ fun VideosScreen(
     val contextTarget by viewModel.contextTarget.collectAsStateWithLifecycle()
 
     Column(modifier.fillMaxSize()) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.headlineLarge,
-            modifier = Modifier.padding(16.dp),
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 16.dp, bottom = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.headlineLarge,
+                modifier = Modifier.weight(1f),
+            )
+            SettingsAction(onOpenSettings)
+        }
         VideosHeader(
             state = state,
             onSelectMode = { viewModel.enterSelection() },
@@ -79,10 +87,12 @@ fun VideosScreen(
             onDeleteSelected = { viewModel.showDelete(state.selectedItems()) },
         )
 
-        // Pull down anywhere in the content to rescan device storage for new videos.
+        // Pull down anywhere in the content to rescan device storage for new videos and re-run the
+        // artwork lookup for every one of them, fixing missing and mis-matched posters alike
+        // (e.g. after correcting a filename).
         PullToRefreshBox(
             isRefreshing = state.isLoading && state.videos.isNotEmpty(),
-            onRefresh = viewModel::refresh,
+            onRefresh = { viewModel.refresh(forcePosterRefresh = true) },
             modifier = Modifier.fillMaxWidth().weight(1f),
         ) {
             when {

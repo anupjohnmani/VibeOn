@@ -18,6 +18,10 @@ interface WatchHistoryDao {
     @Query("SELECT * FROM watch_history ORDER BY lastWatchedAt DESC")
     fun observeAll(): Flow<List<WatchHistoryEntity>>
 
+    /** Whole timeline as a plain list — read by the backup export. */
+    @Query("SELECT * FROM watch_history")
+    suspend fun all(): List<WatchHistoryEntity>
+
     /** Sum of every entry's duration; used once to seed the persistent lifetime "total watched". */
     @Query("SELECT COALESCE(SUM(durationMs), 0) FROM watch_history")
     suspend fun totalDurationMs(): Long

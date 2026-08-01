@@ -19,6 +19,19 @@ val VideoTitleTextStyle = TextStyle(
 )
 
 /**
+ * Bottom-navigation label style — 10sp with tightened tracking, down from `labelMedium`'s 12sp/0.5sp.
+ * Five tabs leave each label about a fifth of the screen, which is narrow enough that the default
+ * size wrapped two-word labels onto a second line; that made the item taller than its neighbours
+ * inside the bar's fixed height and threw the whole row out of alignment.
+ */
+val NavBarLabelTextStyle = TextStyle(
+    fontWeight = FontWeight.Medium,
+    fontSize = 10.sp,
+    lineHeight = 13.sp,
+    letterSpacing = 0.25.sp,
+)
+
+/**
  * M3 Expressive "Emphasized" type scale — heavy weights and tighter tracking on display/title
  * roles so video titles and headings stay legible over busy media backgrounds.
  */

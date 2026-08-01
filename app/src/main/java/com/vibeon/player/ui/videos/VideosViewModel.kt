@@ -124,20 +124,7 @@ class VideosViewModel(
             loading,
             settingsRepo.settings,
         ) { videos, (playback, posters), ui, isLoading, settings ->
-            // Restrict to the chosen library folders (empty selection = include all folders).
-            // A checked folder includes its whole subtree — downloaded videos typically arrive in
-            // a sub-folder of the checked folder (e.g. Download/Telegram/).
-            val included = settings.libraryFolders
-            val visible = if (included.isEmpty()) {
-                videos
-            } else {
-                videos.filter { video -> included.any { root -> video.path.isInsideFolder(root) } }
-            }
-            // Keep only this tab's section of the library (episode-marked files ⇄ everything else).
-            val sectioned = visible.filter { video ->
-                val isEpisode = seriesNameFromFilename(video.displayName) != null
-                isEpisode == (section == LibrarySection.TV_SHOWS)
-            }
+            val sectioned = videos.inSection(settings.libraryFolders)
             // Apply the chosen sort order (A-Z by name, else newest / largest first).
             val sorted = when (ui.sortOrder) {
                 SortOrder.A_Z -> sectioned.sortedBy { it.displayName.lowercase() }
@@ -170,19 +157,51 @@ class VideosViewModel(
         if (settingsRepo.current().autoScan || rawVideos.value.isEmpty()) refresh()
     }
 
-    fun refresh() {
+    /**
+     * Rescans device storage. [forcePosterRefresh] — the pull-to-refresh gesture — additionally
+     * re-runs the artwork lookup for every video on this tab, so a missing *or* wrong poster gets
+     * corrected, and holds the refresh indicator until that finishes, since updating artwork is half
+     * the point of the gesture. Renamed files are re-looked-up on any refresh.
+     */
+    fun refresh(forcePosterRefresh: Boolean = false) {
         loading.value = true
         viewModelScope.launch {
             scanner.scanVideos().collect { list ->
                 rawVideos.value = list
-                loading.value = false
                 // Fetch movie posters for any new videos (cached + throttled; no-op without API key).
-                if (settingsRepo.current().fetchPostersOnScan) {
+                val settings = settingsRepo.current()
+                if (!settings.fetchPostersOnScan) {
+                    loading.value = false
+                } else if (forcePosterRefresh) {
+                    try {
+                        // Re-query only what this tab shows: a whole-device pass would be far
+                        // slower and would touch videos excluded from the library folders. The
+                        // unforced pass that follows still gives anything new its first lookup.
+                        posterRepo.ensurePosters(list.inSection(settings.libraryFolders), force = true)
+                        posterRepo.ensurePosters(list)
+                    } finally {
+                        loading.value = false
+                    }
+                } else {
+                    loading.value = false
                     viewModelScope.launch { posterRepo.ensurePosters(list) }
                 }
             }
         }
     }
+
+    /**
+     * The slice of a scan this tab owns: inside the chosen library folders (empty selection = all
+     * folders; a checked folder includes its whole subtree, since downloaded videos typically arrive
+     * in a sub-folder such as Download/Telegram/) and on this tab's side of the movie/episode split.
+     */
+    private fun List<LocalVideoItem>.inSection(libraryFolders: Set<String>): List<LocalVideoItem> =
+        filter { video ->
+            val included = libraryFolders.isEmpty() ||
+                libraryFolders.any { root -> video.path.isInsideFolder(root) }
+            val isEpisode = seriesNameFromFilename(video.displayName) != null
+            included && isEpisode == (section == LibrarySection.TV_SHOWS)
+        }
 
     // --- Display mode ---------------------------------------------------------------------------
     fun setDisplayMode(mode: DisplayMode) {

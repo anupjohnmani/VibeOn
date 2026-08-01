@@ -12,8 +12,9 @@ import kotlinx.coroutines.flow.Flow
 /**
  * Resolves and caches posters for local videos (movies via TMDB's movie search, series episodes via
  * its TV search). Wraps [PosterDao] (the cache) and [TmdbService] (the network lookup).
- * [ensurePosters] is the orchestration entry point called after a library scan; it only queries
- * videos that have no cached result yet.
+ * [ensurePosters] is the orchestration entry point called after a library scan; it queries videos
+ * with no cached result or a filename that changed since their last lookup — or, on a forced
+ * refresh, every video.
  */
 class PosterRepository(
     private val dao: PosterDao,
@@ -30,25 +31,51 @@ class PosterRepository(
     fun observeAll(): Flow<List<PosterEntity>> = dao.observeAll()
 
     /**
-     * For every video without a cached lookup, parse its filename and query TMDB, storing either a
-     * matched poster URL or a no-match marker. No-ops when no API key is configured. Runs sequentially
-     * with a small delay to stay well under TMDB's rate limit.
+     * For every video that needs one, parse its filename and query TMDB, storing either a matched
+     * poster URL or a no-match marker. No-ops when no API key is configured. Runs sequentially with
+     * a small delay to stay well under TMDB's rate limit.
+     *
+     * [force] is the user-triggered pull-to-refresh: it re-queries the *whole* list, cached rows
+     * included, so both a missing poster and a wrong one get another chance. Unforced calls only
+     * look up videos that have no cached row or were renamed since theirs was written.
      */
-    suspend fun ensurePosters(videos: List<LocalVideoItem>) {
+    suspend fun ensurePosters(videos: List<LocalVideoItem>, force: Boolean = false) {
         if (!tmdb.isEnabled) return
         purgeStaleNoMatchesOnce()
-        val resolved = dao.resolvedIds().toHashSet()
+        val cached = dao.all().associateBy { it.videoId }
         for (video in videos) {
-            if (video.id in resolved) continue
+            val row = cached[video.id]
+            // A null cached name predates rename tracking, so it is taken as still current.
+            val cachedName = row?.fileName
+            val renamed = cachedName != null && cachedName != video.displayName
+            if (row != null && !force && !renamed) {
+                // Stamp legacy rows with their current name so a later rename is detectable.
+                if (cachedName == null) dao.setFileName(video.id, video.displayName)
+                continue
+            }
             val parsed = TitleParser.parse(video.displayName)
             val url = tmdb.searchPoster(parsed.title, parsed.year, parsed.isSeries)
+            // An empty result can equally mean "no such title" or "the request failed" — TMDB can't
+            // tell us which — so a re-query that finds nothing keeps the artwork already on the row
+            // rather than wiping it. A renamed file is the exception: its old poster was resolved
+            // from a name that no longer exists, so it goes regardless.
+            val poster = url ?: row?.posterUrl?.takeUnless { renamed }
             dao.upsert(
                 PosterEntity(
                     videoId = video.id,
-                    posterUrl = url,
-                    title = if (url != null) parsed.title else null,
-                    status = if (url != null) PosterEntity.STATUS_MATCHED else PosterEntity.STATUS_NO_MATCH,
+                    posterUrl = poster,
+                    title = when {
+                        url != null -> parsed.title
+                        poster != null -> row?.title
+                        else -> null
+                    },
+                    status = if (poster != null) {
+                        PosterEntity.STATUS_MATCHED
+                    } else {
+                        PosterEntity.STATUS_NO_MATCH
+                    },
                     updatedAt = System.currentTimeMillis(),
+                    fileName = video.displayName,
                 ),
             )
             delay(REQUEST_SPACING_MS)

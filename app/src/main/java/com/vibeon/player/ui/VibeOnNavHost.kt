@@ -1,6 +1,9 @@
 package com.vibeon.player.ui
 
 import android.net.Uri
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -33,11 +36,21 @@ import com.vibeon.player.ui.settings.SettingsScreen
 import com.vibeon.player.ui.videos.LibrarySection
 import com.vibeon.player.ui.videos.VideosScreen
 import com.vibeon.player.ui.videos.VideosViewModel
+import com.vibeon.player.ui.watchlist.WatchlistScreen
+import com.vibeon.player.ui.watchlist.WatchlistViewModel
 import com.vibeon.player.ui.player.ImmersivePlayerScreen
 import java.io.File
 import java.net.URLDecoder
 import java.net.URLEncoder
 import kotlin.text.Charsets.UTF_8
+
+/**
+ * Duration of the cross-fade between destinations. navigation-compose defaults this to 700ms, which
+ * is what made tab switches and the Settings push feel sluggish — the two screens dissolve through
+ * each other for the better part of a second. At 120ms the swap reads as immediate while still
+ * softening the cut. Set to 0 for a hard cut.
+ */
+private const val NAV_TRANSITION_MS = 120
 
 private fun playerRoute(uri: Uri, title: String, videoId: Long, resume: Boolean, path: String): String {
     val u = URLEncoder.encode(uri.toString(), UTF_8.name())
@@ -48,7 +61,10 @@ private fun playerRoute(uri: Uri, title: String, videoId: Long, resume: Boolean,
     return "player/$u/$t/$videoId/$resume/$p"
 }
 
-/** Top-level navigation: Videos / Browse / Settings tabs (with bottom bar) + full-screen player. */
+/**
+ * Top-level navigation: Movies / TV Shows / Browse / History / Watch List tabs (with bottom bar),
+ * plus the two full-screen routes that hide it — the player and Settings.
+ */
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 fun VibeOnNavHost(modifier: Modifier = Modifier) {
@@ -83,10 +99,21 @@ fun VibeOnNavHost(modifier: Modifier = Modifier) {
             )
         }
 
+        // Settings moved out of the bottom bar into a gear in each library header; launchSingleTop
+        // keeps repeated taps from stacking copies of the screen.
+        val onOpenSettings: () -> Unit = {
+            navController.navigate(SETTINGS_ROUTE) { launchSingleTop = true }
+        }
+
         NavHost(
             navController = navController,
             startDestination = TopLevelDestination.MOVIES.route,
             modifier = Modifier.fillMaxSize(),
+            // Applies to every destination — the five tabs, Settings and the player alike.
+            enterTransition = { fadeIn(tween(NAV_TRANSITION_MS)) },
+            exitTransition = { fadeOut(tween(NAV_TRANSITION_MS)) },
+            popEnterTransition = { fadeIn(tween(NAV_TRANSITION_MS)) },
+            popExitTransition = { fadeOut(tween(NAV_TRANSITION_MS)) },
         ) {
             composable(TopLevelDestination.MOVIES.route) {
                 val vm: VideosViewModel =
@@ -98,6 +125,7 @@ fun VibeOnNavHost(modifier: Modifier = Modifier) {
                         title = "Movies",
                         emptyMessage = "No movies found.",
                         onPlay = onPlayLocal,
+                        onOpenSettings = onOpenSettings,
                         scrollToTopTick = reselectTicks[TopLevelDestination.MOVIES.route] ?: 0,
                     )
                 }
@@ -113,6 +141,7 @@ fun VibeOnNavHost(modifier: Modifier = Modifier) {
                         title = "TV Shows",
                         emptyMessage = "No TV shows found.",
                         onPlay = onPlayLocal,
+                        onOpenSettings = onOpenSettings,
                         scrollToTopTick = reselectTicks[TopLevelDestination.TV_SHOWS.route] ?: 0,
                     )
                 }
@@ -123,6 +152,7 @@ fun VibeOnNavHost(modifier: Modifier = Modifier) {
                 Box(Modifier.padding(innerPadding)) {
                     BrowseScreen(
                         viewModel = vm,
+                        onOpenSettings = onOpenSettings,
                         scrollToTopTick = reselectTicks[TopLevelDestination.BROWSE.route] ?: 0,
                         onPlayFile = { file: File ->
                             navController.navigate(
@@ -164,11 +194,19 @@ fun VibeOnNavHost(modifier: Modifier = Modifier) {
                 }
             }
 
-            composable(TopLevelDestination.SETTINGS.route) {
+            composable(TopLevelDestination.WATCHLIST.route) {
+                val vm: WatchlistViewModel = viewModel()
                 Box(Modifier.padding(innerPadding)) {
-                    SettingsScreen(
-                        scrollToTopTick = reselectTicks[TopLevelDestination.SETTINGS.route] ?: 0,
+                    WatchlistScreen(
+                        viewModel = vm,
+                        scrollToTopTick = reselectTicks[TopLevelDestination.WATCHLIST.route] ?: 0,
                     )
+                }
+            }
+
+            composable(SETTINGS_ROUTE) {
+                Box(Modifier.padding(innerPadding)) {
+                    SettingsScreen(onBack = { navController.popBackStack() })
                 }
             }
 

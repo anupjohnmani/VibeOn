@@ -18,9 +18,19 @@ interface PosterDao {
     @Query("SELECT * FROM poster")
     fun observeAll(): Flow<List<PosterEntity>>
 
-    /** Ids that already have a result (matched or no-match) — used to skip re-querying. */
-    @Query("SELECT videoId FROM poster")
-    suspend fun resolvedIds(): List<Long>
+    /**
+     * Every cached row (matched and no-match alike) — the resolver reads it to decide which videos
+     * still need a lookup and which have been renamed since theirs.
+     */
+    @Query("SELECT * FROM poster")
+    suspend fun all(): List<PosterEntity>
+
+    /**
+     * Stamps the filename onto a row cached before filenames were tracked, so a *later* rename is
+     * detectable without spending a lookup on it now.
+     */
+    @Query("UPDATE poster SET fileName = :fileName WHERE videoId = :videoId")
+    suspend fun setFileName(videoId: Long, fileName: String)
 
     /**
      * Drops every no-match row (status == [PosterEntity.STATUS_NO_MATCH], literal 1) so those videos

@@ -30,6 +30,25 @@ immersive player surface.
 2. `./gradlew :app:assembleDebug` — or just Run ▶ from the IDE onto an **Android 13+** device/emulator.
 3. Grant the media permission when prompted → the library grid populates.
 
+## Backup & restore (Settings ▸ General)
+
+Watch History and the Watch List export to a single JSON document. Restores **merge** — an entry is
+written only when the backup's copy is newer — so importing the same file twice is a no-op and a
+restore can never drop data the device has but the backup doesn't. Cached cover frames are not in
+the file (they're paths into this device's private cache); restored entries fall back to their TMDB
+poster URL.
+
+Both directions go through the **system save/open dialogs** (Storage Access Framework), so there is
+no account setup, no API key, and no OAuth: the app only ever sees the document URI the picker hands
+back.
+
+**Getting a backup into the cloud** is the picker's job, not the app's. Those dialogs list every
+storage provider installed on the device, so with the Google Drive app present you can save straight
+into Drive (or Dropbox / OneDrive) from the save dialog, and restore from there the same way. Without
+it, save to local storage and upload the `.json` yourself whenever you like — it's a small plain-text
+file. Deliberately no Drive API integration: it would require a Google Cloud project, an OAuth
+consent screen, and a per-keystore client ID for what the picker already does.
+
 ## ⚠️ Universal decoding — what FFmpeg actually covers
 
 The player prefers software **extension** decoders via

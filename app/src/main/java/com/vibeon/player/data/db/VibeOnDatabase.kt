@@ -8,8 +8,13 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [PlaybackEntity::class, PosterEntity::class, WatchHistoryEntity::class],
-    version = 6,
+    entities = [
+        PlaybackEntity::class,
+        PosterEntity::class,
+        WatchHistoryEntity::class,
+        WatchlistEntity::class,
+    ],
+    version = 8,
     exportSchema = false,
 )
 abstract class VibeOnDatabase : RoomDatabase() {
@@ -17,6 +22,7 @@ abstract class VibeOnDatabase : RoomDatabase() {
     abstract fun playbackDao(): PlaybackDao
     abstract fun posterDao(): PosterDao
     abstract fun watchHistoryDao(): WatchHistoryDao
+    abstract fun watchlistDao(): WatchlistDao
 
     companion object {
         @Volatile
@@ -88,13 +94,44 @@ abstract class VibeOnDatabase : RoomDatabase() {
             }
         }
 
+        /** v6 → v7: add the Watch List table (TMDB titles the user plans to watch). */
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `watchlist` (" +
+                        "`tmdbId` INTEGER NOT NULL, " +
+                        "`mediaType` TEXT NOT NULL, " +
+                        "`title` TEXT NOT NULL, " +
+                        "`year` INTEGER, " +
+                        "`posterUrl` TEXT, " +
+                        "`overview` TEXT NOT NULL, " +
+                        "`addedAt` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`tmdbId`, `mediaType`))",
+                )
+            }
+        }
+
+        /**
+         * v7 → v8: remember which filename each cached poster was resolved from. Existing rows stay
+         * NULL and are stamped with their current name on the next scan, so only names that change
+         * *after* the upgrade trigger a re-lookup.
+         */
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `poster` ADD COLUMN `fileName` TEXT")
+            }
+        }
+
         fun get(context: Context): VibeOnDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
                     context.applicationContext,
                     VibeOnDatabase::class.java,
                     "vibeon.db",
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).build()
+                ).addMigrations(
+                    MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
+                    MIGRATION_6_7, MIGRATION_7_8,
+                ).build()
                     .also { instance = it }
             }
     }
