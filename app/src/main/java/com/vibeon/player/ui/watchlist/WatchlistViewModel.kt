@@ -88,6 +88,34 @@ class WatchlistViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun remove(entity: WatchlistEntity) = viewModelScope.launch { repo.remove(entity) }
 
+    private val _isRefreshing = MutableStateFlow(false)
+    val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
+
+    /** One-shot outcome of the last pull-to-refresh, shown once then cleared via [messageShown]. */
+    private val _message = MutableStateFlow<String?>(null)
+    val message: StateFlow<String?> = _message.asStateFlow()
+
+    /** Pull-to-refresh: fills in missing artwork / descriptions / dates and re-checks upcoming ones. */
+    fun refresh() {
+        if (_isRefreshing.value) return
+        viewModelScope.launch {
+            _isRefreshing.value = true
+            val result = repo.refreshDetails()
+            _isRefreshing.value = false
+            _message.value = when {
+                result == null -> "Add a TMDB API key to refresh title details."
+                result.checked == 0 -> "Everything is already up to date."
+                result.failed == result.checked -> "Couldn't reach TMDB. Check your connection."
+                result.updated == 0 -> "No new details found."
+                else -> "Updated ${result.updated} ${if (result.updated == 1) "title" else "titles"}."
+            }
+        }
+    }
+
+    fun messageShown() {
+        _message.value = null
+    }
+
     private companion object {
         const val SEARCH_DEBOUNCE_MS = 350L
     }

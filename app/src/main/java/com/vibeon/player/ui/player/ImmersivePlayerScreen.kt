@@ -7,6 +7,7 @@ import android.content.pm.ActivityInfo
 import android.graphics.Matrix
 import android.media.AudioManager
 import android.view.ContextThemeWrapper
+import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.TextureView
 import android.view.WindowManager
@@ -45,6 +46,9 @@ import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material.icons.rounded.ScreenLockRotation
+import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.VolumeDown
 import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.VolumeUp
@@ -61,17 +65,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -91,8 +99,10 @@ import com.google.android.gms.cast.framework.CastButtonFactory
 import com.vibeon.player.R
 import com.vibeon.player.data.BackgroundMode
 import com.vibeon.player.player.AspectRatioMode
+import com.vibeon.player.player.EqualizerPreset
 import com.vibeon.player.player.PlayerPipState
 import com.vibeon.player.player.PlayerUiState
+import com.vibeon.player.player.RemoteKeyRouter
 import kotlin.math.roundToInt
 
 /**
@@ -106,7 +116,10 @@ import kotlin.math.roundToInt
  * - Double tap (left/right thirds): skips back/forward when those gestures are enabled, with a
  *   side ripple indicator. Controls auto-hide after the configured timeout while playing.
  *
- * Orientation follows the device naturally; a lock toggle in the controls freezes it.
+ * A Bluetooth remote (e.g. the Apple TV Siri Remote) or keyboard also drives playback — see the
+ * remote section below and [RemoteKeyRouter].
+ *
+ * Orientation follows the device naturally; a lock toggle in the top bar freezes it.
  */
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
@@ -129,6 +142,8 @@ fun ImmersivePlayerScreen(
     onSelectSubtitle: (String) -> Unit,
     onDisableSubtitle: () -> Unit,
     onSelectAudioOutput: (Int?) -> Unit,
+    onSelectEqualizerPreset: (EqualizerPreset) -> Unit,
+    onSetEqualizerGains: (List<Double>) -> Unit,
     onExternalDisplayDisconnected: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -214,10 +229,21 @@ fun ImmersivePlayerScreen(
         texture.invalidate()
     }
 
+    // True while a bottom sheet launched from the controls (equalizer, aspect ratio) is open. The
+    // sheets live inside the controls' composition, so auto-hiding would dismiss them mid-use.
+    var controlsSheetOpen by remember { mutableStateOf(false) }
+
+    // Bumped on every tap of the centre transport buttons (and every remote key press) so the
+    // auto-hide timer restarts.
+    var controlsInteractionNonce by remember { mutableIntStateOf(0) }
+
     // Controls auto-hide: while controls are visible and playback runs, hide after the timeout —
-    // unless remote-control persistence pins the overlay on-screen.
-    LaunchedEffect(state.isControlsVisible, state.isPlaying, state.controlsTimeoutSec, state.controlsAlwaysOn) {
-        if (state.isControlsVisible && state.isPlaying && !state.controlsAlwaysOn) {
+    // unless remote-control persistence pins the overlay on-screen or a sheet is open.
+    LaunchedEffect(
+        state.isControlsVisible, state.isPlaying, state.controlsTimeoutSec, state.controlsAlwaysOn,
+        controlsSheetOpen, controlsInteractionNonce,
+    ) {
+        if (state.isControlsVisible && state.isPlaying && !state.controlsAlwaysOn && !controlsSheetOpen) {
             kotlinx.coroutines.delay(state.controlsTimeoutSec * 1000L)
             onSetControlsVisible(false)
         }
@@ -225,6 +251,107 @@ fun ImmersivePlayerScreen(
     // Remote-control persistence: re-show the overlay whenever the preference is enabled.
     LaunchedEffect(state.controlsAlwaysOn) {
         if (state.controlsAlwaysOn) onSetControlsVisible(true)
+    }
+
+    // --- Bluetooth remote / keyboard (e.g. Apple TV Siri Remote) ---------------------------------
+    // Netflix-style mapping: Left / Right skip by the user's skip lengths (holding repeats),
+    // Centre / Enter toggles play-pause, Up shows the controls, Down shows them and then moves
+    // focus into the bottom row — where the arrows navigate the controls until Back or auto-hide.
+    // Back hides the controls before it leaves the player. Media keys other than fast-forward /
+    // rewind stay with the MediaSession, so they also work in the background.
+    var remoteNavigatingControls by remember { mutableStateOf(false) }
+    val firstControlFocus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    LaunchedEffect(state.isControlsVisible) {
+        if (!state.isControlsVisible) remoteNavigatingControls = false
+    }
+    val latestState by rememberUpdatedState(state)
+    val latestInPip by rememberUpdatedState(inPip)
+    val latestPlayPause by rememberUpdatedState(onPlayPause)
+    val latestStepBack by rememberUpdatedState(onStepBack)
+    val latestStepForward by rememberUpdatedState(onStepForward)
+    val latestSetControlsVisible by rememberUpdatedState(onSetControlsVisible)
+    DisposableEffect(Unit) {
+        // Keys whose press was consumed, so their release is consumed too (a stray BACK release
+        // must not reach the Activity once the press already hid the controls).
+        val consumed = mutableSetOf<Int>()
+
+        // Holding a direction repeats the skip a few times a second, not at the raw key-repeat rate.
+        fun skip(event: KeyEvent, forward: Boolean) {
+            if (event.repeatCount % REMOTE_SKIP_REPEAT_EVERY != 0) return
+            if (forward) latestStepForward() else latestStepBack()
+            skipSide = if (forward) 1 else -1
+            skipNonce++
+        }
+
+        fun onKeyDown(event: KeyEvent): Boolean {
+            val first = event.repeatCount == 0
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { skip(event, forward = true); return true }
+                KeyEvent.KEYCODE_MEDIA_REWIND -> { skip(event, forward = false); return true }
+                KeyEvent.KEYCODE_BACK -> {
+                    // The phone's own back gesture arrives as a virtual key: leave it alone so it
+                    // still closes the player in one go.
+                    if (event.device?.isVirtual != false) return false
+                    return when {
+                        remoteNavigatingControls -> {
+                            if (first) {
+                                remoteNavigatingControls = false
+                                focusManager.clearFocus()
+                            }
+                            true
+                        }
+                        latestState.isControlsVisible -> {
+                            if (first) latestSetControlsVisible(false)
+                            true
+                        }
+                        else -> false
+                    }
+                }
+            }
+            // While focus is in the controls, the arrows and centre click drive the focused
+            // control instead of the shortcuts below.
+            if (remoteNavigatingControls) return false
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_DPAD_LEFT -> skip(event, forward = false)
+                KeyEvent.KEYCODE_DPAD_RIGHT -> skip(event, forward = true)
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
+                KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_SPACE -> if (first) {
+                    latestPlayPause()
+                    showPauseFlash = true
+                    pauseNonce++
+                }
+                KeyEvent.KEYCODE_DPAD_UP -> if (first) latestSetControlsVisible(true)
+                KeyEvent.KEYCODE_DPAD_DOWN -> if (first) {
+                    if (latestState.isControlsVisible) {
+                        // Not attached if the controls are mid-animation; the next press retries.
+                        remoteNavigatingControls =
+                            runCatching { firstControlFocus.requestFocus() }.isSuccess
+                    } else {
+                        latestSetControlsVisible(true)
+                    }
+                }
+                else -> return false
+            }
+            return true
+        }
+
+        val handler: (KeyEvent) -> Boolean = handler@{ event ->
+            if (latestInPip) return@handler false
+            when (event.action) {
+                KeyEvent.ACTION_DOWN -> {
+                    // Any remote activity keeps the controls up while they're in use.
+                    controlsInteractionNonce++
+                    onKeyDown(event).also { if (it) consumed += event.keyCode }
+                }
+                KeyEvent.ACTION_UP -> consumed.remove(event.keyCode)
+                else -> false
+            }
+        }
+        RemoteKeyRouter.handler = handler
+        onDispose {
+            if (RemoteKeyRouter.handler === handler) RemoteKeyRouter.handler = null
+        }
     }
 
     // Publish presence + playback so MainActivity can decide whether to enter PIP on app-leave.
@@ -434,6 +561,7 @@ fun ImmersivePlayerScreen(
                     useController = false
                     setKeepContentOnPlayerReset(true)
                     resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FILL
+                    usePlainSubtitles()
                 }.also { playerView = it }
             },
             // Release the local surface while the video is on an external display, so the two
@@ -444,7 +572,9 @@ fun ImmersivePlayerScreen(
         // Dual-screen placeholder: the phone keeps the controls; the video is on the external display.
         if (externalDisplayActive && !inPip) {
             Column(
-                modifier = Modifier.align(Alignment.Center),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(bottom = if (state.isControlsVisible) CenterInfoLift else 0.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Icon(
@@ -571,32 +701,63 @@ fun ImmersivePlayerScreen(
             }
         }
 
-        // Cast button (top-right) — mirrors the Close button; only present when Cast is available,
-        // and the MediaRouteButton hides itself further when no receiver devices are on the network.
-        if (state.castAvailable) {
-            AnimatedVisibility(
-                visible = state.isControlsVisible && !inPip,
-                modifier = Modifier.align(Alignment.TopEnd),
-                enter = fadeIn(springFloat) + scaleIn(springFloat, initialScale = 0.6f),
-                exit = fadeOut(springFloat) + scaleOut(springFloat, targetScale = 0.6f),
-            ) {
+        // Top-right cluster — rotation lock, then Cast. Both mirror the Close button. Cast is only
+        // present when available, and the MediaRouteButton hides itself further when no receiver
+        // devices are on the network.
+        AnimatedVisibility(
+            visible = state.isControlsVisible && !inPip,
+            modifier = Modifier.align(Alignment.TopEnd),
+            enter = fadeIn(springFloat) + scaleIn(springFloat, initialScale = 0.6f),
+            exit = fadeOut(springFloat) + scaleOut(springFloat, targetScale = 0.6f),
+        ) {
+            Row(Modifier.safeDrawingPadding()) {
                 Box(
                     modifier = Modifier
-                        .safeDrawingPadding()
                         .padding(8.dp)
                         .size(48.dp)
                         .clip(CircleShape)
                         .background(Color.Black.copy(alpha = 0.45f)),
                     contentAlignment = Alignment.Center,
                 ) {
-                    AndroidView(
-                        factory = { ctx ->
-                            val themed = ContextThemeWrapper(ctx, R.style.Theme_VibeOn_CastButton)
-                            MediaRouteButton(themed).also {
-                                CastButtonFactory.setUpMediaRouteButton(themed, it)
-                            }
-                        },
-                    )
+                    // The accent tint + lock glyph mark the locked state.
+                    IconButton(onClick = { isOrientationLocked = !isOrientationLocked }) {
+                        Icon(
+                            imageVector = if (isOrientationLocked) {
+                                Icons.Rounded.ScreenLockRotation
+                            } else {
+                                Icons.Rounded.ScreenRotation
+                            },
+                            contentDescription = if (isOrientationLocked) {
+                                "Unlock orientation"
+                            } else {
+                                "Lock orientation"
+                            },
+                            tint = if (isOrientationLocked) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                Color.White
+                            },
+                        )
+                    }
+                }
+                if (state.castAvailable) {
+                    Box(
+                        modifier = Modifier
+                            .padding(8.dp)
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.45f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        AndroidView(
+                            factory = { ctx ->
+                                val themed = ContextThemeWrapper(ctx, R.style.Theme_VibeOn_CastButton)
+                                MediaRouteButton(themed).also {
+                                    CastButtonFactory.setUpMediaRouteButton(themed, it)
+                                }
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -605,7 +766,9 @@ fun ImmersivePlayerScreen(
         // surface is paused/black), independent of the controls' visibility.
         AnimatedVisibility(
             visible = state.isCasting && !inPip,
-            modifier = Modifier.align(Alignment.Center),
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(bottom = if (state.isControlsVisible) CenterInfoLift else 0.dp),
             enter = fadeIn(springFloat) + scaleIn(springFloat, initialScale = 0.6f),
             exit = fadeOut(springFloat) + scaleOut(springFloat, targetScale = 0.6f),
         ) {
@@ -659,6 +822,26 @@ fun ImmersivePlayerScreen(
             }
         }
 
+        // Netflix-style centre transport: skip back · play/pause · skip forward. Hidden on a playback
+        // error so it doesn't cover the failure notice.
+        AnimatedVisibility(
+            visible = state.isControlsVisible && !inPip && state.playbackError == null,
+            modifier = Modifier.align(Alignment.Center),
+            enter = fadeIn(springFloat) + scaleIn(springFloat, initialScale = 0.8f),
+            exit = fadeOut(springFloat) + scaleOut(springFloat, targetScale = 0.8f),
+        ) {
+            CenterTransportControls(
+                isPlaying = state.isPlaying,
+                // The buffering spinner already occupies the centre; leave the slot empty meanwhile.
+                showPlayPause = !(state.isBuffering || player == null),
+                skipBackwardSec = state.skipBackwardSec,
+                skipForwardSec = state.skipForwardSec,
+                onSkipBack = { onStepBack(); controlsInteractionNonce++ },
+                onPlayPause = { onPlayPause(); controlsInteractionNonce++ },
+                onSkipForward = { onStepForward(); controlsInteractionNonce++ },
+            )
+        }
+
         // Spring-animated control overlay over a deep-black bottom gradient (no solid panel).
         AnimatedVisibility(
             visible = state.isControlsVisible && !inPip,
@@ -684,18 +867,95 @@ fun ImmersivePlayerScreen(
             ) {
                 PlayerControls(
                     state = state,
-                    onPlayPause = onPlayPause,
                     onSeek = onSeek,
                     onSpeedSelected = onSpeedSelected,
-                    isOrientationLocked = isOrientationLocked,
-                    onToggleOrientationLock = { isOrientationLocked = !isOrientationLocked },
                     onAspectRatioSelected = onAspectRatioSelected,
                     onSelectAudio = onSelectAudio,
                     onSelectSubtitle = onSelectSubtitle,
                     onDisableSubtitle = onDisableSubtitle,
                     onSelectAudioOutput = onSelectAudioOutput,
+                    onSelectEqualizerPreset = onSelectEqualizerPreset,
+                    onSetEqualizerGains = onSetEqualizerGains,
+                    onSheetOpenChanged = { controlsSheetOpen = it },
+                    firstControlFocusRequester = firstControlFocus,
                 )
             }
+        }
+    }
+}
+
+/** A held remote direction skips on every Nth key repeat (~5 skips a second). */
+private const val REMOTE_SKIP_REPEAT_EVERY = 4
+
+/** How far centred info overlays (casting / external display) lift to clear the centre transport. */
+private val CenterInfoLift = 200.dp
+
+/**
+ * Netflix-style centre transport row: a large play/pause flanked by skip-back (left) and
+ * skip-forward (right) buttons, each a circular arrow showing the user's configured skip seconds.
+ */
+@Composable
+private fun CenterTransportControls(
+    isPlaying: Boolean,
+    showPlayPause: Boolean,
+    skipBackwardSec: Int,
+    skipForwardSec: Int,
+    onSkipBack: () -> Unit,
+    onPlayPause: () -> Unit,
+    onSkipForward: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(40.dp),
+    ) {
+        SkipButton(seconds = skipBackwardSec, forward = false, onClick = onSkipBack)
+        Box(modifier = Modifier.size(80.dp), contentAlignment = Alignment.Center) {
+            if (showPlayPause) {
+                IconButton(
+                    onClick = onPlayPause,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.35f)),
+                ) {
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = if (isPlaying) "Pause" else "Play",
+                        tint = Color.White,
+                        modifier = Modifier.size(56.dp),
+                    )
+                }
+            }
+        }
+        SkipButton(seconds = skipForwardSec, forward = true, onClick = onSkipForward)
+    }
+}
+
+/** Circular-arrow skip button with the skip length printed inside (the forward arrow is mirrored). */
+@Composable
+private fun SkipButton(seconds: Int, forward: Boolean, onClick: () -> Unit) {
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier
+            .size(60.dp)
+            .clip(CircleShape)
+            .background(Color.Black.copy(alpha = 0.35f)),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = Icons.Rounded.Replay,
+                contentDescription = if (forward) "Skip forward $seconds seconds" else "Skip back $seconds seconds",
+                tint = Color.White,
+                modifier = Modifier
+                    .size(44.dp)
+                    .graphicsLayer { scaleX = if (forward) -1f else 1f },
+            )
+            Text(
+                text = "$seconds",
+                color = Color.White,
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.padding(top = 3.dp),
+            )
         }
     }
 }

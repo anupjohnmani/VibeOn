@@ -228,7 +228,10 @@ class DlnaRepository(private val context: Context) {
             if (upnpClass.isNotEmpty() && !upnpClass.contains("video", ignoreCase = true)) continue
             val res = firstText(el, "res")?.trim()?.takeIf { it.startsWith("http", ignoreCase = true) }
                 ?: continue
-            nodes += MediaNode.Item(firstText(el, "title") ?: "Video", res, server)
+            // Servers like Jellyfin, Plex, Emby and MiniDLNA publish artwork as upnp:albumArtURI.
+            val art = firstText(el, "albumArtURI")?.trim()
+                ?.takeIf { it.startsWith("http", ignoreCase = true) }
+            nodes += MediaNode.Item(firstText(el, "title") ?: "Video", res, server, posterUrl = art)
         }
         return nodes
     }

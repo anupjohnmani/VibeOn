@@ -69,7 +69,9 @@ import com.vibeon.player.data.CONTROLS_TIMEOUT_OPTIONS
 import com.vibeon.player.data.DisconnectAction
 import com.vibeon.player.data.SKIP_OPTIONS
 import com.vibeon.player.player.AspectRatioMode
+import com.vibeon.player.player.EqualizerPreset
 import com.vibeon.player.player.HardwareAcceleration
+import com.vibeon.player.ui.components.EqualizerPanel
 import com.vibeon.player.ui.theme.AccentColor
 import com.vibeon.player.ui.theme.ThemeMode
 import com.vibeon.player.ui.theme.scaled
@@ -189,6 +191,12 @@ fun SettingsScreen(
                             "for clearer dialogue.",
                         checked = settings.audioEnhancer,
                         onCheckedChange = viewModel::setAudioEnhancer,
+                    )
+                    EqualizerRows(
+                        selected = settings.equalizerPreset,
+                        gains = settings.equalizerGains,
+                        onSelect = viewModel::setEqualizerPreset,
+                        onCustomGains = viewModel::setEqualizerCustomGains,
                     )
                 }
             }
@@ -553,6 +561,37 @@ private fun HardwareAccelerationRows(
         ),
         selected = selected,
         onSelect = onSelect,
+    )
+}
+
+/**
+ * Equalizer preset as a single-choice popup with per-option descriptions, followed by the ten
+ * band sliders. The sliders show the active curve; dragging one turns it into the Custom preset.
+ */
+@Composable
+private fun EqualizerRows(
+    selected: EqualizerPreset,
+    gains: List<Double>,
+    onSelect: (EqualizerPreset) -> Unit,
+    onCustomGains: (List<Double>) -> Unit,
+) {
+    DescribedChoiceRow(
+        title = "Equalizer",
+        description = "Tone presets tuned for movie soundtracks. Applies instantly to whatever is " +
+            "playing and stacks with Enhanced Dialogue & Night Mode.",
+        options = EqualizerPreset.entries.map {
+            DescribedOption(it, it.label, it.description)
+        },
+        selected = selected,
+        onSelect = onSelect,
+    )
+    EqualizerPanel(
+        preset = selected,
+        gains = gains,
+        onPresetSelected = onSelect,
+        onCustomGains = onCustomGains,
+        showPresets = false,
+        modifier = Modifier.padding(bottom = 8.dp),
     )
 }
 

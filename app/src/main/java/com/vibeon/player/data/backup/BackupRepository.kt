@@ -67,6 +67,11 @@ class BackupRepository(private val context: Context) {
                     posterUrl = it.posterUrl,
                     overview = it.overview,
                     addedAt = it.addedAt,
+                    releaseDate = it.releaseDate,
+                    digitalReleaseDate = it.digitalReleaseDate,
+                    nextEpisodeDate = it.nextEpisodeDate,
+                    nextEpisode = it.nextEpisode,
+                    status = it.status,
                 )
             },
         )
@@ -148,6 +153,11 @@ class BackupRepository(private val context: Context) {
                     posterUrl = entry.posterUrl,
                     overview = entry.overview,
                     addedAt = entry.addedAt,
+                    releaseDate = entry.releaseDate,
+                    digitalReleaseDate = entry.digitalReleaseDate,
+                    nextEpisodeDate = entry.nextEpisodeDate,
+                    nextEpisode = entry.nextEpisode,
+                    status = entry.status,
                 ),
             )
             written++

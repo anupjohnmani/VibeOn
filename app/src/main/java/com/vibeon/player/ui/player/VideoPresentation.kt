@@ -32,6 +32,7 @@ class VideoPresentation(
         val view = LayoutInflater.from(context)
             .inflate(R.layout.view_external_player, null) as PlayerView
         view.useController = false
+        view.usePlainSubtitles()
         view.player = player
         setContentView(view)
         playerView = view

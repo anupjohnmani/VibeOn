@@ -2,12 +2,14 @@ package com.vibeon.player.player
 
 import android.content.Context
 import android.os.Handler
+import android.os.Looper
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import androidx.media3.exoplayer.text.TextOutput
 import androidx.media3.exoplayer.video.VideoRendererEventListener
 
 /**
@@ -83,10 +85,33 @@ class UniversalRenderersFactory(
     }
 
     /**
-     * Builds the audio sink with our [DialogueEnhancerAudioProcessor] at the head of the chain so the
-     * "Audio Enhancer" setting can process the decoded PCM. The processor stays in place permanently
-     * and bypasses itself (bit-exact passthrough) when the setting is off — toggling is handled live
-     * via [AudioEnhancerController], avoiding any player rebuild.
+     * Routes every subtitle cue through [PlainCueTextOutput], which strips the background boxes
+     * subtitle files can carry, so subtitles always render as plain text (see `PlainSubtitles.kt`
+     * for the view-side style that removes the default caption box).
+     */
+    override fun buildTextRenderers(
+        context: Context,
+        output: TextOutput,
+        outputLooper: Looper,
+        extensionRendererMode: Int,
+        out: ArrayList<Renderer>,
+    ) {
+        super.buildTextRenderers(
+            context,
+            PlainCueTextOutput(output),
+            outputLooper,
+            extensionRendererMode,
+            out,
+        )
+    }
+
+    /**
+     * Builds the audio sink with our [EqualizerAudioProcessor] and [DialogueEnhancerAudioProcessor] at
+     * the head of the chain so the "Equalizer" and "Audio Enhancer" settings can process the decoded
+     * PCM. The EQ runs first so the enhancer's limiter also catches any peaks it adds. Both processors
+     * stay in place permanently and bypass themselves (bit-exact passthrough) when their setting is
+     * off/flat — changes are applied live via [EqualizerController] / [AudioEnhancerController],
+     * avoiding any player rebuild.
      *
      * Media3's [DefaultAudioSink] still appends its own silence-skipping and Sonic processors after
      * ours, so playback speed/pitch ([androidx.media3.common.Player.setPlaybackSpeed]) keeps working.
@@ -99,6 +124,6 @@ class UniversalRenderersFactory(
         DefaultAudioSink.Builder(context)
             .setEnableFloatOutput(enableFloatOutput)
             .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-            .setAudioProcessors(arrayOf(DialogueEnhancerAudioProcessor()))
+            .setAudioProcessors(arrayOf(EqualizerAudioProcessor(), DialogueEnhancerAudioProcessor()))
             .build()
 }

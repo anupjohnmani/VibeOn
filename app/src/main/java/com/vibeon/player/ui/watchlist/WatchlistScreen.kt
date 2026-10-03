@@ -1,5 +1,6 @@
 package com.vibeon.player.ui.watchlist
 
+import android.widget.Toast
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -35,13 +36,16 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -60,12 +65,17 @@ import com.vibeon.player.data.poster.TmdbTitle
 import com.vibeon.player.ui.ScrollToTopEffect
 import com.vibeon.player.ui.components.VideoThumbnail
 import com.vibeon.player.ui.theme.VideoTitleTextStyle
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 
 /**
  * Watch List: a poster wall of movies and shows the user plans to watch. Unlike the Movies / TV Shows
  * tabs these aren't files on the device — they're TMDB titles added via the "+" search, stored with
- * their artwork so the wall renders the same way.
+ * their artwork so the wall renders the same way. Pull down to fill in missing artwork, descriptions
+ * and release / streaming dates.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WatchlistScreen(
     viewModel: WatchlistViewModel,
@@ -75,6 +85,15 @@ fun WatchlistScreen(
     val titles by viewModel.items.collectAsStateWithLifecycle()
     val sections by viewModel.sections.collectAsStateWithLifecycle()
     val sort by viewModel.sort.collectAsStateWithLifecycle()
+    val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
+    val message by viewModel.message.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    LaunchedEffect(message) {
+        message?.let {
+            Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+            viewModel.messageShown()
+        }
+    }
     var showSearch by remember { mutableStateOf(false) }
     var detail by remember { mutableStateOf<WatchlistEntity?>(null) }
     var pendingRemove by remember { mutableStateOf<WatchlistEntity?>(null) }
@@ -121,24 +140,31 @@ fun WatchlistScreen(
 
             val gridState = rememberLazyGridState()
             ScrollToTopEffect(scrollToTopTick) { gridState.animateScrollToItem(0) }
-            LazyVerticalGrid(
-                state = gridState,
-                columns = GridCells.Adaptive(110.dp),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+            // Pull down to fill in missing artwork / descriptions / dates and re-check upcoming ones.
+            PullToRefreshBox(
+                isRefreshing = isRefreshing,
+                onRefresh = viewModel::refresh,
+                modifier = Modifier.fillMaxSize(),
             ) {
-                sections.forEach { section ->
-                    // Headers span the full row so posters keep flowing underneath them.
-                    item(key = section.key, span = { GridItemSpan(maxLineSpan) }) {
-                        YearHeader(section)
-                    }
-                    items(section.items, key = { it.key }) { entity ->
-                        WatchlistCard(
-                            entity = entity,
-                            onClick = { detail = entity },
-                            onLongPress = { pendingRemove = entity },
-                        )
+                LazyVerticalGrid(
+                    state = gridState,
+                    columns = GridCells.Adaptive(110.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    sections.forEach { section ->
+                        // Headers span the full row so posters keep flowing underneath them.
+                        item(key = section.key, span = { GridItemSpan(maxLineSpan) }) {
+                            YearHeader(section)
+                        }
+                        items(section.items, key = { it.key }) { entity ->
+                            WatchlistCard(
+                                entity = entity,
+                                onClick = { detail = entity },
+                                onLongPress = { pendingRemove = entity },
+                            )
+                        }
                     }
                 }
             }
@@ -239,6 +265,39 @@ private fun subtitleOf(mediaType: String, year: Int?): String {
     return if (year != null) "$kind · $year" else kind
 }
 
+private val releaseDateFormat: DateTimeFormatter =
+    DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
+
+private fun String?.toLocalDate(): LocalDate? =
+    this?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+
+/**
+ * The detail dialog's date lines (dates in the locale's medium format, e.g. "Mar 7, 2025").
+ * Movies: theatrical and streaming dates. Shows: first-air date and the next scheduled episode.
+ * Unknown dates are left out; past ones read in the past tense.
+ */
+private fun releaseLines(entity: WatchlistEntity): List<String> {
+    val today = LocalDate.now()
+    fun line(iso: String?, past: String, upcoming: String): String? =
+        iso.toLocalDate()?.let { date ->
+            "${if (date.isAfter(today)) upcoming else past}: ${date.format(releaseDateFormat)}"
+        }
+    return if (entity.mediaType == TmdbTitle.MEDIA_TYPE_TV) {
+        listOfNotNull(
+            line(entity.releaseDate, past = "First aired", upcoming = "Premieres"),
+            entity.nextEpisodeDate.toLocalDate()?.let { date ->
+                val parts = listOfNotNull(entity.nextEpisode, date.format(releaseDateFormat))
+                "Next episode: ${parts.joinToString(" · ")}"
+            },
+        )
+    } else {
+        listOfNotNull(
+            line(entity.releaseDate, past = "Released in theaters", upcoming = "In theaters"),
+            line(entity.digitalReleaseDate, past = "Streaming since", upcoming = "Streaming from"),
+        )
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun WatchlistCard(
@@ -311,6 +370,14 @@ private fun DetailDialog(
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(top = 12.dp),
                 )
+                releaseLines(entity).forEach { line ->
+                    Text(
+                        text = line,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
                 Text(
                     text = entity.overview.ifBlank { "No description available." },
                     style = MaterialTheme.typography.bodyMedium,

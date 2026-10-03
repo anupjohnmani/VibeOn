@@ -8,6 +8,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
+import com.vibeon.player.data.SettingsRepository
 
 /**
  * Central builder for the universal [ExoPlayer] instance.
@@ -33,6 +34,11 @@ object PlayerFactory {
             )
 
         val playerSettings = PlayerSettingsManager(context)
+        // Media keys (a remote's fast-forward / rewind) and the notification's skip buttons use the
+        // player's own increments — match them to the user's skip settings. Read at creation, so a
+        // change applies from the next playback session; the in-player controls always use the
+        // live values.
+        val settings = SettingsRepository(context).current()
 
         return ExoPlayer.Builder(context, playerSettings.renderersFactory())
             .setMediaSourceFactory(DefaultMediaSourceFactory(context, extractorsFactory))
@@ -44,6 +50,8 @@ object PlayerFactory {
                 /* handleAudioFocus = */ true,
             )
             .setHandleAudioBecomingNoisy(true)
+            .setSeekForwardIncrementMs(settings.skipForwardSec * 1000L)
+            .setSeekBackIncrementMs(settings.skipBackwardSec * 1000L)
             .build()
             // DECODING profile only: route frames through the GL frame-processor (no zero-copy).
             .also(playerSettings::applyDirectRenderingPolicy)

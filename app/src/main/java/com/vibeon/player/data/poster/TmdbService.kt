@@ -32,8 +32,25 @@ data class TmdbTitle(
 }
 
 /**
- * Minimal TMDB client with two uses: [searchPoster] resolves one scanned video's artwork by title,
- * and [searchTitles] backs the Watch List's free-text title search. Both fail soft — any error (blank
+ * Refreshed details for one Watch List title. Dates are ISO "yyyy-MM-dd". [releaseDate] is a
+ * movie's theatrical date or a show's first-air date; [digitalReleaseDate] (movies only) is the
+ * streaming/digital release; [nextEpisodeDate] + [nextEpisode] ("S2 E3") are shows only.
+ * [status] is TMDB's own, e.g. "Released", "Returning Series", "Ended".
+ */
+data class TmdbDetails(
+    val posterUrl: String?,
+    val overview: String,
+    val releaseDate: String?,
+    val digitalReleaseDate: String?,
+    val nextEpisodeDate: String?,
+    val nextEpisode: String?,
+    val status: String?,
+)
+
+/**
+ * Minimal TMDB client with three uses: [searchPoster] resolves one scanned video's artwork by title,
+ * [searchTitles] backs the Watch List's free-text title search, and [fetchDetails] refreshes a
+ * Watch List title's artwork, description and dates. All fail soft — any error (blank
  * key, no network, no result) yields null / an empty list rather than throwing, so the caller can fall
  * back to the decoded video frame.
  */
@@ -96,6 +113,110 @@ class TmdbService(
                     .take(limit)
             }
         }.getOrDefault(emptyList())
+    }
+
+    /**
+     * Full details for one Watch List title, used by its pull-to-refresh. Movies also fetch their
+     * per-country release dates (`append_to_response=release_dates`) so the theatrical and digital
+     * (streaming) dates can be picked for [region], falling back to the US. Shows report their
+     * first-air date and the next scheduled episode. Fails soft to null.
+     */
+    suspend fun fetchDetails(tmdbId: Long, mediaType: String, region: String): TmdbDetails? =
+        withContext(Dispatchers.IO) {
+        if (!isEnabled) return@withContext null
+        runCatching {
+            val isTv = mediaType == TmdbTitle.MEDIA_TYPE_TV
+            val url = "https://api.themoviedb.org/3/${if (isTv) "tv" else "movie"}/$tmdbId"
+                .toHttpUrl().newBuilder()
+                .addQueryParameter("api_key", apiKey)
+                .apply { if (!isTv) addQueryParameter("append_to_response", "release_dates") }
+                .build()
+
+            client.newCall(Request.Builder().url(url).build()).execute().use { response ->
+                if (!response.isSuccessful) return@withContext null
+                val body = response.body?.string() ?: return@withContext null
+                val raw = json.decodeFromString<DetailsResponse>(body)
+                val poster = raw.posterPath?.takeIf { it.isNotBlank() }
+                    ?.let { "https://image.tmdb.org/t/p/w780$it" }
+                if (isTv) {
+                    TmdbDetails(
+                        posterUrl = poster,
+                        overview = raw.overview,
+                        releaseDate = raw.firstAirDate.toIsoDate(),
+                        digitalReleaseDate = null,
+                        nextEpisodeDate = raw.nextEpisode?.airDate.toIsoDate(),
+                        nextEpisode = raw.nextEpisode
+                            ?.let { "S${it.seasonNumber} E${it.episodeNumber}" },
+                        status = raw.status,
+                    )
+                } else {
+                    val byCountry = raw.releaseDates?.results.orEmpty()
+                    TmdbDetails(
+                        posterUrl = poster,
+                        overview = raw.overview,
+                        releaseDate = byCountry.earliest(region, THEATRICAL_TYPES)
+                            ?: raw.releaseDate.toIsoDate(),
+                        digitalReleaseDate = byCountry.earliest(region, setOf(RELEASE_TYPE_DIGITAL)),
+                        nextEpisodeDate = null,
+                        nextEpisode = null,
+                        status = raw.status,
+                    )
+                }
+            }
+        }.getOrNull()
+    }
+
+    /** Earliest date of one of [types] in [region], else in the US; "yyyy-MM-dd" or null. */
+    private fun List<CountryReleases>.earliest(region: String, types: Set<Int>): String? {
+        fun inCountry(code: String) = firstOrNull { it.country.equals(code, ignoreCase = true) }
+            ?.releaseDates
+            ?.filter { it.type in types }
+            ?.mapNotNull { it.date.toIsoDate() }
+            ?.minOrNull()
+        return inCountry(region) ?: inCountry(FALLBACK_REGION)
+    }
+
+    /** TMDB dates are "yyyy-MM-dd" or a full ISO timestamp; keep the date part, drop blanks. */
+    private fun String?.toIsoDate(): String? = this?.take(10)?.takeIf { it.length == 10 }
+
+    @Serializable
+    private data class DetailsResponse(
+        @SerialName("poster_path") val posterPath: String? = null,
+        val overview: String = "",
+        val status: String? = null,
+        @SerialName("release_date") val releaseDate: String? = null,
+        @SerialName("first_air_date") val firstAirDate: String? = null,
+        @SerialName("next_episode_to_air") val nextEpisode: NextEpisode? = null,
+        @SerialName("release_dates") val releaseDates: ReleaseDatesResponse? = null,
+    )
+
+    @Serializable
+    private data class NextEpisode(
+        @SerialName("air_date") val airDate: String? = null,
+        @SerialName("season_number") val seasonNumber: Int = 0,
+        @SerialName("episode_number") val episodeNumber: Int = 0,
+    )
+
+    @Serializable
+    private data class ReleaseDatesResponse(val results: List<CountryReleases> = emptyList())
+
+    @Serializable
+    private data class CountryReleases(
+        @SerialName("iso_3166_1") val country: String = "",
+        @SerialName("release_dates") val releaseDates: List<ReleaseDate> = emptyList(),
+    )
+
+    /** [type]: 1 premiere, 2 limited theatrical, 3 theatrical, 4 digital, 5 physical, 6 TV. */
+    @Serializable
+    private data class ReleaseDate(
+        val type: Int = 0,
+        @SerialName("release_date") val date: String? = null,
+    )
+
+    private companion object {
+        val THEATRICAL_TYPES = setOf(2, 3)
+        const val RELEASE_TYPE_DIGITAL = 4
+        const val FALLBACK_REGION = "US"
     }
 
     @Serializable

@@ -1,5 +1,6 @@
 package com.vibeon.player.ui.player
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,20 +9,19 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.ScreenLockRotation
-import androidx.compose.material.icons.rounded.ScreenRotation
-import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Speaker
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilledIconToggleButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
@@ -32,53 +32,61 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.vibeon.player.player.AspectRatioMode
 import com.vibeon.player.player.AudioOutputOption
+import com.vibeon.player.player.EqualizerPreset
 import com.vibeon.player.player.PlayerUiState
 import com.vibeon.player.player.TrackOption
+import com.vibeon.player.ui.components.EqualizerPanel
 
 private val speedPresets = listOf(0.5f, 1f, 1.25f, 1.5f, 2f)
 
-/** Small inner-icon size shared by every control so the cluster stays compact. */
-private val ControlIconSize = 18.dp
-
-/** Compact circular icon-button footprint for the transport controls. */
-private val ControlButtonSize = 36.dp
-
 /**
  * The control cluster shown inside the immersive bottom overlay. Below the title + scrubber, the
- * transport row holds, left → right:
+ * bottom row holds Netflix-style controls — a white icon over a short label — in equal-width
+ * slots, left → right:
  *
- * 1. Audio / Subtitle language picker (single button, one menu split into two sections).
- * 2. Auto-rotate lock toggle.
- * 3. Play / Pause.
- * 4. Aspect-ratio picker.
- * 5. Overflow (3-dot) menu — playback speed now, plus room for future features.
+ * 1. Audio / Subtitle languages (one menu split into two sections).
+ * 2. Playback speed.
+ * 3. Audio output.
+ * 4. Aspect ratio.
+ * 5. Equalizer.
  *
- * The whole transport row is centered horizontally and reflows for both portrait and landscape.
+ * Play / pause and skip back / forward live in the centre of the screen, and the rotation lock in
+ * the top bar (see ImmersivePlayerScreen).
  */
 @Composable
 fun PlayerControls(
     state: PlayerUiState,
-    onPlayPause: () -> Unit,
     onSeek: (Long) -> Unit,
     onSpeedSelected: (Float) -> Unit,
-    isOrientationLocked: Boolean,
-    onToggleOrientationLock: () -> Unit,
     onAspectRatioSelected: (AspectRatioMode) -> Unit,
     onSelectAudio: (String) -> Unit,
     onSelectSubtitle: (String) -> Unit,
     onDisableSubtitle: () -> Unit,
     onSelectAudioOutput: (Int?) -> Unit,
+    onSelectEqualizerPreset: (EqualizerPreset) -> Unit,
+    onSetEqualizerGains: (List<Double>) -> Unit,
+    /** Reports when a bottom sheet opened from these controls is shown/hidden (pauses auto-hide). */
+    onSheetOpenChanged: (Boolean) -> Unit = {},
+    /** Lets a remote's Down press move focus onto the first bottom-row control. */
+    firstControlFocusRequester: FocusRequester? = null,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -118,62 +126,47 @@ fun PlayerControls(
             modifier = Modifier.fillMaxWidth(),
         )
 
-        // Transport cluster, in the requested left → right order — spread evenly across the width.
+        // Equal-width slots, so the controls are evenly spread and all fit even in portrait. Top
+        // alignment keeps the icons level if a label wraps to two lines.
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top,
         ) {
-            // 1. Audio / Subtitle languages.
-            AudioSubtitleButton(
+            val slot = Modifier.weight(1f)
+            AudioSubtitleControl(
                 audioTracks = state.audioTracks,
                 subtitleTracks = state.subtitleTracks,
                 subtitlesOff = state.subtitlesOff,
                 onSelectAudio = onSelectAudio,
                 onSelectSubtitle = onSelectSubtitle,
                 onDisableSubtitle = onDisableSubtitle,
+                focusRequester = firstControlFocusRequester,
+                modifier = slot,
             )
-
-            // 2. Auto-rotate lock toggle — a toggle so the locked state shows via checked colors
-            // (the icon stays visible against the container) AND by switching to the lock glyph.
-            FilledIconToggleButton(
-                checked = isOrientationLocked,
-                onCheckedChange = { onToggleOrientationLock() },
-                modifier = Modifier.size(ControlButtonSize),
-            ) {
-                Icon(
-                    imageVector = if (isOrientationLocked) {
-                        Icons.Rounded.ScreenLockRotation
-                    } else {
-                        Icons.Rounded.ScreenRotation
-                    },
-                    contentDescription = if (isOrientationLocked) "Unlock orientation" else "Lock orientation",
-                    modifier = Modifier.size(ControlIconSize),
-                )
-            }
-
-            // 3. Play / Pause.
-            FilledIconButton(onClick = onPlayPause, modifier = Modifier.size(ControlButtonSize)) {
-                Icon(
-                    imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    contentDescription = if (state.isPlaying) "Pause" else "Play",
-                    modifier = Modifier.size(ControlIconSize),
-                )
-            }
-
-            // 4. Aspect-ratio selector.
-            AspectRatioControl(
-                current = state.aspectRatioMode,
-                onSelected = onAspectRatioSelected,
-            )
-
-            // 5. Overflow menu (playback speed, audio output + future features).
-            OverflowMenuButton(
+            SpeedControl(
                 speed = state.playbackSpeed,
                 onSpeedSelected = onSpeedSelected,
+                modifier = slot,
+            )
+            AudioOutputControl(
                 audioOutputs = state.audioOutputs,
                 isCasting = state.isCasting,
                 onSelectAudioOutput = onSelectAudioOutput,
+                modifier = slot,
+            )
+            AspectRatioControl(
+                current = state.aspectRatioMode,
+                onSelected = onAspectRatioSelected,
+                onSheetOpenChanged = onSheetOpenChanged,
+                modifier = slot,
+            )
+            EqualizerControl(
+                preset = state.equalizerPreset,
+                gains = state.equalizerGains,
+                onSelectPreset = onSelectEqualizerPreset,
+                onSetGains = onSetEqualizerGains,
+                onSheetOpenChanged = onSheetOpenChanged,
+                modifier = slot,
             )
         }
     }
@@ -191,28 +184,73 @@ private fun MenuHeader(text: String) {
 }
 
 /**
- * Single button opening one menu with two sections — **Audio** (track languages) and **Subtitles**
- * (Off + track languages). Track labels are shown in full (no truncation) so the user can read as
- * much of each language name as possible; the active entry carries a trailing check.
+ * One bottom-row control: a white icon over a short white label, centered in its slot. The whole
+ * slot is the touch target, and it lights up while a remote or keyboard has focus on it.
  */
 @Composable
-private fun AudioSubtitleButton(
+private fun ControlSlot(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var focused by remember { mutableStateOf(false) }
+    Column(
+        modifier = modifier
+            .onFocusChanged { focused = it.isFocused }
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (focused) Color.White.copy(alpha = 0.2f) else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = Color.White.copy(alpha = 0.9f),
+            modifier = Modifier.size(22.dp),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White.copy(alpha = 0.85f),
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+        )
+    }
+}
+
+/** "1×", "1.25×", "0.5×" — drops a trailing ".0". */
+private fun formatSpeed(speed: Float): String =
+    (if (speed % 1f == 0f) speed.toInt().toString() else speed.toString()) + "×"
+
+/**
+ * "Audio & Subs" control, opening one menu with two sections —
+ * **Audio** (track languages) and **Subtitles** (Off + track languages). Track labels in the menu
+ * are shown in full; the active entry carries a trailing check.
+ */
+@Composable
+private fun AudioSubtitleControl(
     audioTracks: List<TrackOption>,
     subtitleTracks: List<TrackOption>,
     subtitlesOff: Boolean,
     onSelectAudio: (String) -> Unit,
     onSelectSubtitle: (String) -> Unit,
     onDisableSubtitle: () -> Unit,
+    focusRequester: FocusRequester? = null,
+    modifier: Modifier = Modifier,
 ) {
     var expanded by remember { mutableStateOf(false) }
-    Box {
-        FilledIconButton(onClick = { expanded = true }, modifier = Modifier.size(ControlButtonSize)) {
-            Icon(
-                Icons.Rounded.Translate,
-                contentDescription = "Audio and subtitles",
-                modifier = Modifier.size(ControlIconSize),
-            )
-        }
+    Box(modifier) {
+        ControlSlot(
+            icon = Icons.Rounded.Subtitles,
+            label = "Audio & Subs",
+            onClick = { expanded = true },
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier),
+        )
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             MenuHeader("Audio")
             if (audioTracks.isEmpty()) {
@@ -246,26 +284,92 @@ private fun AudioSubtitleButton(
     }
 }
 
+/** "Speed" control, opening the playback-speed presets. */
+@Composable
+private fun SpeedControl(
+    speed: Float,
+    onSpeedSelected: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box(modifier) {
+        ControlSlot(
+            icon = Icons.Rounded.Speed,
+            label = "Speed",
+            onClick = { expanded = true },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            MenuHeader("Playback speed")
+            speedPresets.forEach { preset ->
+                DropdownMenuItem(
+                    text = { Text(formatSpeed(preset)) },
+                    trailingIcon = { if (preset == speed) Icon(Icons.Rounded.Check, contentDescription = "Selected") },
+                    onClick = { onSpeedSelected(preset); expanded = false },
+                )
+            }
+        }
+    }
+}
+
 /**
- * Aspect-ratio button (a screen outline with crop marks) that opens a modern bottom sheet listing
- * every [AspectRatioMode]. The active mode is marked with a trailing check.
+ * "Output" control, opening the output picker ("Auto" + every connected device).
+ */
+@Composable
+private fun AudioOutputControl(
+    audioOutputs: List<AudioOutputOption>,
+    isCasting: Boolean,
+    onSelectAudioOutput: (Int?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box(modifier) {
+        ControlSlot(
+            icon = Icons.Rounded.Speaker,
+            label = "Output",
+            onClick = { expanded = true },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            MenuHeader("Audio output")
+            if (isCasting) {
+                // While casting, audio plays on the receiver; local routing doesn't apply.
+                DropdownMenuItem(text = { Text("Playing on Cast device") }, enabled = false, onClick = {})
+            } else {
+                audioOutputs.forEach { option ->
+                    DropdownMenuItem(
+                        text = { Text(option.label) },
+                        trailingIcon = { if (option.selected) Icon(Icons.Rounded.Check, contentDescription = "Selected") },
+                        onClick = { onSelectAudioOutput(option.id); expanded = false },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * "Aspect" control, opening a bottom sheet listing every
+ * [AspectRatioMode]. The active mode is marked with a trailing check.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AspectRatioControl(
     current: AspectRatioMode,
     onSelected: (AspectRatioMode) -> Unit,
+    onSheetOpenChanged: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     var sheetOpen by remember { mutableStateOf(false) }
     val sheetState = rememberModalBottomSheetState()
+    ReportSheetOpen(sheetOpen, onSheetOpenChanged)
 
-    FilledIconButton(onClick = { sheetOpen = true }, modifier = Modifier.size(ControlButtonSize)) {
-        Icon(
-            Icons.Rounded.AspectRatio,
-            contentDescription = "Aspect ratio",
-            modifier = Modifier.size(ControlIconSize),
-        )
-    }
+    ControlSlot(
+        icon = Icons.Rounded.AspectRatio,
+        label = "Aspect",
+        onClick = { sheetOpen = true },
+        modifier = modifier,
+    )
 
     if (sheetOpen) {
         ModalBottomSheet(onDismissRequest = { sheetOpen = false }, sheetState = sheetState) {
@@ -299,55 +403,59 @@ private fun AspectRatioControl(
 }
 
 /**
- * Overflow (3-dot) menu. Hosts the playback-speed presets and the audio-output picker ("Auto" +
- * every connected output device); a disabled placeholder marks where future features will be added.
+ * "Equalizer" control, opening a bottom sheet with the preset chips and
+ * per-band sliders ([EqualizerPanel]). Changes apply to the audio live.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun OverflowMenuButton(
-    speed: Float,
-    onSpeedSelected: (Float) -> Unit,
-    audioOutputs: List<AudioOutputOption>,
-    isCasting: Boolean,
-    onSelectAudioOutput: (Int?) -> Unit,
+private fun EqualizerControl(
+    preset: EqualizerPreset,
+    gains: List<Double>,
+    onSelectPreset: (EqualizerPreset) -> Unit,
+    onSetGains: (List<Double>) -> Unit,
+    onSheetOpenChanged: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    var expanded by remember { mutableStateOf(false) }
-    Box {
-        FilledIconButton(onClick = { expanded = true }, modifier = Modifier.size(ControlButtonSize)) {
-            Icon(
-                Icons.Rounded.MoreVert,
-                contentDescription = "More options",
-                modifier = Modifier.size(ControlIconSize),
-            )
-        }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            MenuHeader("Playback speed")
-            speedPresets.forEach { preset ->
-                DropdownMenuItem(
-                    text = { Text("${preset}×") },
-                    trailingIcon = { if (preset == speed) Icon(Icons.Rounded.Check, contentDescription = "Selected") },
-                    onClick = { onSpeedSelected(preset); expanded = false },
+    var sheetOpen by remember { mutableStateOf(false) }
+    val sheetState = rememberModalBottomSheetState()
+    ReportSheetOpen(sheetOpen, onSheetOpenChanged)
+
+    ControlSlot(
+        icon = Icons.Rounded.GraphicEq,
+        label = "Equalizer",
+        onClick = { sheetOpen = true },
+        modifier = modifier,
+    )
+
+    if (sheetOpen) {
+        ModalBottomSheet(onDismissRequest = { sheetOpen = false }, sheetState = sheetState) {
+            // Scrollable so all ten bands stay reachable on a landscape phone.
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+                Text(
+                    text = "Equalizer",
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+                )
+                EqualizerPanel(
+                    preset = preset,
+                    gains = gains,
+                    onPresetSelected = onSelectPreset,
+                    onCustomGains = onSetGains,
                 )
             }
-
-            HorizontalDivider()
-
-            MenuHeader("Audio output")
-            if (isCasting) {
-                // While casting, audio plays on the receiver; local routing doesn't apply.
-                DropdownMenuItem(text = { Text("Playing on Cast device") }, enabled = false, onClick = {})
-            } else {
-                audioOutputs.forEach { option ->
-                    DropdownMenuItem(
-                        text = { Text(option.label) },
-                        trailingIcon = { if (option.selected) Icon(Icons.Rounded.Check, contentDescription = "Selected") },
-                        onClick = { onSelectAudioOutput(option.id); expanded = false },
-                    )
-                }
-            }
-
-            HorizontalDivider()
-            DropdownMenuItem(text = { Text("More features coming soon") }, enabled = false, onClick = {})
         }
+    }
+}
+
+/**
+ * Mirrors a sheet's open state to [onChanged], and reports it closed if the owner leaves the
+ * composition while open (e.g. entering PiP), so the auto-hide timer can never get stuck paused.
+ */
+@Composable
+private fun ReportSheetOpen(open: Boolean, onChanged: (Boolean) -> Unit) {
+    DisposableEffect(open) {
+        onChanged(open)
+        onDispose { if (open) onChanged(false) }
     }
 }
 

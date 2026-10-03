@@ -3,6 +3,7 @@ package com.vibeon.player.data
 import android.content.Context
 import android.content.SharedPreferences
 import com.vibeon.player.player.AspectRatioMode
+import com.vibeon.player.player.EqualizerPreset
 import com.vibeon.player.player.HardwareAcceleration
 import com.vibeon.player.ui.theme.AccentColor
 import com.vibeon.player.ui.theme.ThemeMode
@@ -27,6 +28,10 @@ data class AppSettings(
     val fetchPostersOnScan: Boolean = true,
     /** Real-time dialogue boost + loudness normalization on the audio output. */
     val audioEnhancer: Boolean = false,
+    /** Movie-oriented graphic-equalizer preset applied live to the audio output. */
+    val equalizerPreset: EqualizerPreset = EqualizerPreset.OFF,
+    /** The user's own per-band curve (dB), used when [equalizerPreset] is [EqualizerPreset.CUSTOM]. */
+    val equalizerCustomGains: List<Double> = EqualizerPreset.FLAT_GAINS,
     val controlsTimeoutSec: Int = 15,
     val hardwareAcceleration: HardwareAcceleration = HardwareAcceleration.AUTOMATIC,
     /** Global default video aspect-ratio mode; also the value the in-player picker reads/writes. */
@@ -41,7 +46,11 @@ data class AppSettings(
     val manualServers: Set<String> = emptySet(),
     /** Keys of media servers the user marked as favorite; favorites sort to the top of Local Network. */
     val favoriteServers: Set<String> = emptySet(),
-)
+) {
+    /** The curve the equalizer actually applies: the preset's, or the custom bands for [EqualizerPreset.CUSTOM]. */
+    val equalizerGains: List<Double>
+        get() = if (equalizerPreset == EqualizerPreset.CUSTOM) equalizerCustomGains else equalizerPreset.gainsDb.toList()
+}
 
 /** Allowed skip durations and controls-timeout values, shared by the UI pickers. */
 val SKIP_OPTIONS = listOf(10, 15, 30, 45, 60)
@@ -79,6 +88,8 @@ class SettingsRepository(context: Context) {
         autoScan = prefs.getBoolean(KEY_AUTO_SCAN, true),
         fetchPostersOnScan = prefs.getBoolean(KEY_FETCH_POSTERS, true),
         audioEnhancer = prefs.getBoolean(KEY_AUDIO_ENHANCER, false),
+        equalizerPreset = prefs.getEnum(KEY_EQUALIZER, EqualizerPreset.OFF),
+        equalizerCustomGains = EqualizerPreset.decodeGains(prefs.getString(KEY_EQUALIZER_GAINS, null)),
         controlsTimeoutSec = prefs.getInt(KEY_TIMEOUT, 15),
         hardwareAcceleration = HardwareAcceleration.fromValue(prefs.getInt(KEY_HWACCEL, 0)),
         defaultAspectRatio = prefs.getEnum(KEY_ASPECT_RATIO, AspectRatioMode.FIT_SCREEN),
@@ -99,6 +110,27 @@ class SettingsRepository(context: Context) {
     fun setAutoScan(value: Boolean) = prefs.edit().putBoolean(KEY_AUTO_SCAN, value).apply()
     fun setFetchPostersOnScan(value: Boolean) = prefs.edit().putBoolean(KEY_FETCH_POSTERS, value).apply()
     fun setAudioEnhancer(value: Boolean) = prefs.edit().putBoolean(KEY_AUDIO_ENHANCER, value).apply()
+    /**
+     * Picks an equalizer preset. Choosing [EqualizerPreset.CUSTOM] while the custom curve is still
+     * flat seeds it from the preset being left, so the user starts editing from a sensible curve.
+     */
+    fun setEqualizerPreset(value: EqualizerPreset) {
+        val edit = prefs.edit().putString(KEY_EQUALIZER, value.name)
+        if (value == EqualizerPreset.CUSTOM) {
+            val current = read()
+            if (current.equalizerPreset != EqualizerPreset.CUSTOM &&
+                current.equalizerCustomGains == EqualizerPreset.FLAT_GAINS
+            ) {
+                edit.putString(KEY_EQUALIZER_GAINS, EqualizerPreset.encodeGains(current.equalizerPreset.gainsDb.toList()))
+            }
+        }
+        edit.apply()
+    }
+    /** Stores a custom curve and switches to [EqualizerPreset.CUSTOM] in the same write. */
+    fun setEqualizerCustomGains(gains: List<Double>) = prefs.edit()
+        .putString(KEY_EQUALIZER, EqualizerPreset.CUSTOM.name)
+        .putString(KEY_EQUALIZER_GAINS, EqualizerPreset.encodeGains(gains))
+        .apply()
     fun setControlsTimeoutSec(value: Int) = prefs.edit().putInt(KEY_TIMEOUT, value).apply()
     /** Persists the profile as its integer [HardwareAcceleration.value] (0..3). */
     fun setHardwareAcceleration(value: HardwareAcceleration) =
@@ -129,6 +161,8 @@ class SettingsRepository(context: Context) {
         const val KEY_AUTO_SCAN = "auto_scan"
         const val KEY_FETCH_POSTERS = "fetch_posters_on_scan"
         const val KEY_AUDIO_ENHANCER = "audio_enhancer"
+        const val KEY_EQUALIZER = "equalizer_preset"
+        const val KEY_EQUALIZER_GAINS = "equalizer_custom_gains"
         const val KEY_TIMEOUT = "controls_timeout_sec"
         const val KEY_HWACCEL = "hw_acceleration"
         const val KEY_ASPECT_RATIO = "default_aspect_ratio"

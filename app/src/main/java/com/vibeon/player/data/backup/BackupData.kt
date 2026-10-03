@@ -48,6 +48,11 @@ data class WatchlistBackup(
     val posterUrl: String? = null,
     val overview: String = "",
     val addedAt: Long = 0L,
+    val releaseDate: String? = null,
+    val digitalReleaseDate: String? = null,
+    val nextEpisodeDate: String? = null,
+    val nextEpisode: String? = null,
+    val status: String? = null,
 )
 
 /** What a backup or restore actually moved, for the confirmation line in Settings. */

@@ -4,6 +4,7 @@ import android.app.PictureInPictureParams
 import android.content.res.Configuration
 import android.os.Bundle
 import android.util.Rational
+import android.view.KeyEvent
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,6 +20,7 @@ import com.vibeon.player.data.AppSettings
 import com.vibeon.player.data.BackgroundMode
 import com.vibeon.player.data.SettingsRepository
 import com.vibeon.player.player.PlayerPipState
+import com.vibeon.player.player.RemoteKeyRouter
 import com.vibeon.player.ui.VibeOnNavHost
 import com.vibeon.player.ui.permission.StoragePermissionGate
 import com.vibeon.player.ui.theme.VibeOnTheme
@@ -61,6 +63,10 @@ class MainActivity : FragmentActivity() {
             runCatching { enterPictureInPictureMode(pipParams()) }
         }
     }
+
+    /** Offers hardware keys (e.g. a Bluetooth remote) to the open player first; see [RemoteKeyRouter]. */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean =
+        RemoteKeyRouter.handler?.invoke(event) == true || super.dispatchKeyEvent(event)
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)

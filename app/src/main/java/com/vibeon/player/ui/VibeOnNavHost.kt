@@ -263,6 +263,8 @@ fun VibeOnNavHost(modifier: Modifier = Modifier) {
                     onSelectSubtitle = playerVm::selectSubtitleTrack,
                     onDisableSubtitle = playerVm::disableSubtitles,
                     onSelectAudioOutput = playerVm::selectAudioOutput,
+                    onSelectEqualizerPreset = playerVm::selectEqualizerPreset,
+                    onSetEqualizerGains = playerVm::setEqualizerCustomGains,
                     onExternalDisplayDisconnected = playerVm::onExternalDisplayDisconnected,
                 )
             }

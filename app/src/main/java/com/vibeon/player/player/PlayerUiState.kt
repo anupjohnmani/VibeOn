@@ -44,6 +44,9 @@ data class PlayerUiState(
     val subtitleTracks: List<TrackOption> = emptyList(),
     /** Where local audio plays: "Auto" plus every connected output (speaker / TV / Bluetooth). */
     val audioOutputs: List<AudioOutputOption> = emptyList(),
+    /** Active equalizer preset and the curve it applies (mirrored from settings). */
+    val equalizerPreset: EqualizerPreset = EqualizerPreset.OFF,
+    val equalizerGains: List<Double> = EqualizerPreset.FLAT_GAINS,
     // --- Google Cast ---------------------------------------------------------------------------
     /** True once a [com.google.android.gms.cast.framework.CastContext] exists (Play Services present). */
     val castAvailable: Boolean = false,

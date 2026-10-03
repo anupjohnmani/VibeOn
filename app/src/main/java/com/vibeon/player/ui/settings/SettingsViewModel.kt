@@ -16,6 +16,7 @@ import com.vibeon.player.data.backup.BackupIoException
 import com.vibeon.player.data.backup.BackupRepository
 import com.vibeon.player.data.backup.BackupSummary
 import com.vibeon.player.player.AspectRatioMode
+import com.vibeon.player.player.EqualizerPreset
 import com.vibeon.player.player.HardwareAcceleration
 import com.vibeon.player.ui.theme.AccentColor
 import com.vibeon.player.ui.theme.ThemeMode
@@ -134,6 +135,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     fun setAutoScan(value: Boolean) = repo.setAutoScan(value)
     fun setFetchPostersOnScan(value: Boolean) = repo.setFetchPostersOnScan(value)
     fun setAudioEnhancer(value: Boolean) = repo.setAudioEnhancer(value)
+    fun setEqualizerPreset(value: EqualizerPreset) = repo.setEqualizerPreset(value)
+    fun setEqualizerCustomGains(value: List<Double>) = repo.setEqualizerCustomGains(value)
     fun setControlsTimeoutSec(value: Int) = repo.setControlsTimeoutSec(value)
     fun setHardwareAcceleration(value: HardwareAcceleration) = repo.setHardwareAcceleration(value)
     fun setDefaultAspectRatio(value: AspectRatioMode) = repo.setDefaultAspectRatio(value)

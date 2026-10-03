@@ -397,6 +397,8 @@ class VideoPlayerViewModel(application: Application) : AndroidViewModel(applicat
                         aspectRatioMode = s.defaultAspectRatio,
                         controlsAlwaysOn = s.remoteControlPersistence,
                         enableDualScreen = s.enableDualScreen,
+                        equalizerPreset = s.equalizerPreset,
+                        equalizerGains = s.equalizerGains,
                     )
                 }
             }
@@ -560,6 +562,12 @@ class VideoPlayerViewModel(application: Application) : AndroidViewModel(applicat
     fun setAspectRatioMode(mode: AspectRatioMode) {
         settingsRepo.setDefaultAspectRatio(mode)
     }
+
+    /** Picks an equalizer preset; the audio sink applies it live via [EqualizerController]. */
+    fun selectEqualizerPreset(preset: EqualizerPreset) = settingsRepo.setEqualizerPreset(preset)
+
+    /** Stores a custom equalizer curve (switching to the Custom preset); applied live. */
+    fun setEqualizerCustomGains(gains: List<Double>) = settingsRepo.setEqualizerCustomGains(gains)
 
     /**
      * Pins local audio to an output device (phone speaker, HDMI/TV, Bluetooth, …), or restores

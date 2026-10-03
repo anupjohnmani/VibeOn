@@ -10,6 +10,10 @@ import com.vibeon.player.data.network.MediaNode
 import com.vibeon.player.data.network.MediaServer
 import com.vibeon.player.data.network.MediaServerRepository
 import com.vibeon.player.data.network.VMediaServer
+import com.vibeon.player.data.poster.RemotePosterResolver
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -81,6 +85,9 @@ class BrowseViewModel(application: Application) : AndroidViewModel(application) 
     private var manualServers: List<MediaServer> = emptyList()
     private var favoriteServerKeys: Set<String> = emptySet()
 
+    /** Fills in TMDB artwork for the listing's items; cancelled whenever the location changes. */
+    private var posterJob: Job? = null
+
     private val _state = MutableStateFlow(BrowseUiState())
     val state: StateFlow<BrowseUiState> = _state.asStateFlow()
 
@@ -143,6 +150,7 @@ class BrowseViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun go(location: BrowseLocation, push: Boolean) {
+        posterJob?.cancel()
         if (push) backStack.addLast(_state.value.location)
         when (location) {
             BrowseLocation.Home -> {
@@ -170,15 +178,43 @@ class BrowseViewModel(application: Application) : AndroidViewModel(application) 
                 _state.update { it.copy(location = location, isLoading = true) }
                 viewModelScope.launch {
                     val children = serverRepo.browse(location.server, location.containerId)
+                    val items = children.filterIsInstance<MediaNode.Item>()
                     _state.update {
                         it.copy(
                             netContainers = children.filterIsInstance<MediaNode.Container>(),
-                            netItems = children.filterIsInstance<MediaNode.Item>(),
+                            netItems = items,
                             isLoading = false,
                         )
                     }
+                    resolveMissingPosters(location, items)
                 }
             }
+        }
+    }
+
+    /**
+     * Looks up a TMDB poster for every item the server sent without artwork, publishing each one as
+     * it arrives so the list fills in progressively. Results only apply while [location] is still
+     * the one on screen.
+     */
+    private fun resolveMissingPosters(location: BrowseLocation.Network, items: List<MediaNode.Item>) {
+        posterJob?.cancel()
+        val missing = items.filter { it.posterUrl == null }
+        if (missing.isEmpty() || !RemotePosterResolver.isEnabled) return
+        posterJob = viewModelScope.launch {
+            missing.map { item ->
+                async {
+                    val poster = RemotePosterResolver.posterFor(item.title) ?: return@async
+                    _state.update { state ->
+                        if (state.location != location) return@update state
+                        state.copy(
+                            netItems = state.netItems.map {
+                                if (it.streamUrl == item.streamUrl) it.copy(posterUrl = poster) else it
+                            },
+                        )
+                    }
+                }
+            }.awaitAll()
         }
     }
 

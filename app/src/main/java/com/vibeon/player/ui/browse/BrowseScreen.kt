@@ -25,7 +25,6 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Lan
-import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SdCard
 import androidx.compose.material.icons.rounded.Star
@@ -306,18 +305,15 @@ private fun NetworkListing(
         items(state.netContainers, key = { it.id }) { container ->
             FolderRow(container.title, onClick = { viewModel.openContainer(container) })
         }
+        // Every item gets the poster layout; one still without artwork shows the placeholder frame
+        // until its TMDB lookup lands (or keeps it when there's no match).
         items(state.netItems, key = { it.streamUrl }) { item ->
-            val onClick = { onPlayStream(item.streamUrl, item.title) }
-            if (item.posterUrl != null) {
-                NetworkItemRow(item, onClick)
-            } else {
-                IconRow(item.title, Icons.Rounded.Movie, onClick)
-            }
+            NetworkItemRow(item, onClick = { onPlayStream(item.streamUrl, item.title) })
         }
     }
 }
 
-/** A streamable item rendered with its remote poster (portrait 2:3), matching the Videos tab. */
+/** A streamable item rendered with its poster (portrait 2:3), matching the Videos tab. */
 @Composable
 private fun NetworkItemRow(item: MediaNode.Item, onClick: () -> Unit) {
     Row(

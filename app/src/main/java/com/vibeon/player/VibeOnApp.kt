@@ -7,6 +7,7 @@ import coil.decode.VideoFrameDecoder
 import androidx.media3.common.util.UnstableApi
 import com.vibeon.player.player.AudioEnhancerController
 import com.vibeon.player.player.AudioOutputController
+import com.vibeon.player.player.EqualizerController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -25,6 +26,8 @@ class VibeOnApp : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         AudioEnhancerController.start(this, appScope)
+        // Same pattern for the equalizer preset: the processor reads it live per audio buffer.
+        EqualizerController.start(this, appScope)
         // Watches audio output devices (speaker / HDMI / Bluetooth) for the player's output picker.
         AudioOutputController.start(this)
     }
