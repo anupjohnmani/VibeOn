@@ -66,7 +66,7 @@ class ExternalDisplayController(
 
         val shouldShow = hasExternal && dualScreenEnabled
         when {
-            shouldShow && presentation == null -> show(display!!)
+            shouldShow && presentation == null -> show(display)
             !shouldShow && presentation != null -> dismiss()
         }
     }
