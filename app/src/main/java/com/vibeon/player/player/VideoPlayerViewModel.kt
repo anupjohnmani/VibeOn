@@ -710,14 +710,20 @@ class VideoPlayerViewModel(application: Application) : AndroidViewModel(applicat
 
     /** Resolves a [SavedTrack] against [candidates]: language match first, else saved position. */
     private fun resolveSavedTrack(candidates: List<Pair<String, Format>>, saved: SavedTrack): String? {
-        val wanted = saved.language?.let(Util::normalizeLanguageCode)
+        val wanted = saved.language?.let(::normalizeLanguage)
             ?.takeIf { it != C.LANGUAGE_UNDETERMINED }
         if (wanted != null) {
-            candidates.firstOrNull { it.second.language?.let(Util::normalizeLanguageCode) == wanted }
+            candidates.firstOrNull { it.second.language?.let(::normalizeLanguage) == wanted }
                 ?.let { return it.first }
         }
         return saved.index?.let { candidates.getOrNull(it)?.first }
     }
+
+    /**
+     * Declared-type wrapper for [Util.normalizeLanguageCode]. Kotlin 2.4 rejects inferring its
+     * `@PolyNull` (checker-framework, not on the compile classpath) into call-site types.
+     */
+    private fun normalizeLanguage(code: String): String? = Util.normalizeLanguageCode(code)
 
     /** Persists the current audio/subtitle choice for the playing video (survives screen close). */
     private fun persistTrackPreferences() {
