@@ -76,6 +76,10 @@ class EqualizerAudioProcessor : BaseAudioProcessor() {
 
     override fun queueInput(inputBuffer: ByteBuffer) {
         val size = inputBuffer.remaining()
+        // Nothing to do. The pipeline polls with the shared AudioProcessor.EMPTY_BUFFER, and
+        // replaceOutputBuffer(0) can hand back that same object, making the bypass put() below
+        // throw "The source buffer is this buffer" (ERROR_CODE_FAILED_RUNTIME_CHECK).
+        if (size == 0) return
         val output = replaceOutputBuffer(size).order(ByteOrder.LITTLE_ENDIAN)
 
         val gains = EqualizerController.gains

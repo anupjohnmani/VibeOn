@@ -82,6 +82,9 @@ class DialogueEnhancerAudioProcessor : BaseAudioProcessor() {
 
     override fun queueInput(inputBuffer: ByteBuffer) {
         val size = inputBuffer.remaining()
+        // Nothing to do; see EqualizerAudioProcessor.queueInput. Empty polls use the shared
+        // EMPTY_BUFFER, which replaceOutputBuffer(0) can return as the output too.
+        if (size == 0) return
         val output = replaceOutputBuffer(size).order(ByteOrder.LITTLE_ENDIAN)
 
         // Bypass: bit-exact passthrough restores default native audio at trivial cost.
