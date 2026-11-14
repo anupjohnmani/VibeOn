@@ -49,9 +49,9 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.ScreenLockRotation
 import androidx.compose.material.icons.rounded.ScreenRotation
-import androidx.compose.material.icons.rounded.VolumeDown
-import androidx.compose.material.icons.rounded.VolumeOff
-import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material.icons.automirrored.rounded.VolumeDown
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -988,9 +988,9 @@ private fun GestureBadge(icon: androidx.compose.ui.graphics.vector.ImageVector, 
 private fun VerticalAdjustBadge(isVolume: Boolean, fraction: Float) {
     val icon = if (isVolume) {
         when {
-            fraction <= 0f -> Icons.Rounded.VolumeOff
-            fraction < 0.5f -> Icons.Rounded.VolumeDown
-            else -> Icons.Rounded.VolumeUp
+            fraction <= 0f -> Icons.AutoMirrored.Rounded.VolumeOff
+            fraction < 0.5f -> Icons.AutoMirrored.Rounded.VolumeDown
+            else -> Icons.AutoMirrored.Rounded.VolumeUp
         }
     } else {
         if (fraction < 0.5f) Icons.Rounded.BrightnessLow else Icons.Rounded.BrightnessHigh
