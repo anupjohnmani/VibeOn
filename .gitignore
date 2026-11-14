@@ -16,6 +16,10 @@ captures/
 .DS_Store
 Thumbs.db
 
+# Signing keys — never commit
+*.jks
+*.keystore
+
 # APK/AAB outputs
 *.apk
 *.aab

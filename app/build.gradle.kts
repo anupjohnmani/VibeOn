@@ -8,11 +8,17 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
-// TMDB API key, read from local.properties (git-ignored). Blank when unset → poster lookup is a no-op.
-val tmdbApiKey: String = Properties().apply {
+val localProps = Properties().apply {
     val f = rootProject.file("local.properties")
     if (f.exists()) f.inputStream().use { load(it) }
-}.getProperty("TMDB_API_KEY", "")
+}
+
+// TMDB API key, read from local.properties (git-ignored). Blank when unset → poster lookup is a no-op.
+val tmdbApiKey: String = localProps.getProperty("TMDB_API_KEY", "")
+
+// Release signing, also from local.properties (RELEASE_STORE_FILE / _STORE_PASSWORD / _KEY_ALIAS /
+// _KEY_PASSWORD). The keystore lives outside the repo. When unset, release builds stay unsigned.
+val releaseStoreFile: String? = localProps.getProperty("RELEASE_STORE_FILE")?.takeIf { it.isNotBlank() }
 
 android {
     namespace = "com.vibeon.player"
@@ -28,8 +34,20 @@ android {
         buildConfigField("String", "TMDB_API_KEY", "\"$tmdbApiKey\"")
     }
 
+    signingConfigs {
+        if (releaseStoreFile != null) {
+            create("release") {
+                storeFile = file(releaseStoreFile)
+                storePassword = localProps.getProperty("RELEASE_STORE_PASSWORD")
+                keyAlias = localProps.getProperty("RELEASE_KEY_ALIAS")
+                keyPassword = localProps.getProperty("RELEASE_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
+            signingConfigs.findByName("release")?.let { signingConfig = it }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
