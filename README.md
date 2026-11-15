@@ -25,8 +25,9 @@ immersive player surface.
 
 ## Build & run
 
-1. Open the project in **Android Studio** (Ladybug or newer). It generates the Gradle wrapper JAR
-   on first sync. (CLI alternative: run `gradle wrapper` once if you have Gradle installed.)
+1. Open the project in **Android Studio Rabbit 2 (2026.2.2) or newer** — the build uses AGP 9.5,
+   Gradle 9.6 (via the checked-in wrapper) and Kotlin 2.4. JDK 17+ is required; Studio's bundled
+   JDK works.
 2. `./gradlew :app:assembleDebug` — or just Run ▶ from the IDE onto an **Android 13+** device/emulator.
 3. Grant the media permission when prompted → the library grid populates.
 

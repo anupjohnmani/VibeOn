@@ -1,9 +1,8 @@
 [versions]
-agp = "8.13.2"
-# R8 pinned ahead of the copy bundled with AGP 8.13 (8.13.x), which predates Kotlin 2.4 and warns
-# "error occurred when parsing kotlin metadata". Kotlin 2.4 needs R8 9.1.29+. Drop this pin once
-# AGP is upgraded to a version that bundles a new enough R8 (see root build.gradle.kts).
-r8 = "9.5.32"
+agp = "9.5.1"
+# AGP 9 compiles Kotlin itself ("built-in Kotlin") and depends on KGP 2.2.10; the root build file puts
+# this newer KGP on the buildscript classpath, which AGP then uses. The Compose and serialization
+# compiler plugins must stay on the same version.
 kotlin = "2.4.0"
 coreKtx = "1.15.0"
 lifecycle = "2.8.7"
@@ -28,7 +27,7 @@ playServicesCast = "21.5.0"
 nanohttpd = "2.3.1"
 
 [libraries]
-r8 = { group = "com.android.tools", name = "r8", version.ref = "r8" }
+kotlin-gradle-plugin = { group = "org.jetbrains.kotlin", name = "kotlin-gradle-plugin", version.ref = "kotlin" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 androidx-lifecycle-runtime-ktx = { group = "androidx.lifecycle", name = "lifecycle-runtime-ktx", version.ref = "lifecycle" }
 androidx-lifecycle-runtime-compose = { group = "androidx.lifecycle", name = "lifecycle-runtime-compose", version.ref = "lifecycle" }
@@ -86,7 +85,6 @@ kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
-kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
