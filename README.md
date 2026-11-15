@@ -99,3 +99,11 @@ simply finds no `FfmpegAudioRenderer` and uses platform codecs only.
   call sites in `ui/player/PlayerControls.kt` to your resolved version.
 - The app icon is a hand-authored **vector** adaptive icon approximating the neon play / waveform /
   code aesthetic. For final raster/holographic art, use the design brief with an external image tool.
+
+## License
+
+VibeOn is licensed under the **GNU General Public License v3.0** — see [LICENSE](LICENSE).
+
+It bundles Jellyfin's prebuilt Media3 FFmpeg audio decoder (`org.jellyfin.media3:media3-ffmpeg-decoder`),
+which is itself GPL-3.0; distributing the app therefore requires its source to remain available under
+the same license.
