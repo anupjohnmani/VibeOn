@@ -2,7 +2,9 @@ package com.vibeon.player.ui.history
 
 import android.content.ContentUris
 import android.provider.MediaStore
+import android.widget.Toast
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -14,13 +16,17 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -33,15 +39,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vibeon.player.data.db.WatchHistoryEntity
+import com.vibeon.player.data.db.WatchedTitleEntity
+import com.vibeon.player.data.db.toWatchlist
 import com.vibeon.player.ui.ScrollToTopEffect
 import com.vibeon.player.ui.components.VideoThumbnail
 import com.vibeon.player.ui.theme.VideoTitleTextStyle
+import com.vibeon.player.ui.watchlist.TitleDetailDialog
 import java.io.File
+import java.text.DateFormat
+import java.util.Date
 
 /**
  * Watch History: a poster-wall timeline of everything watched, grouped into time buckets. Entries
@@ -57,7 +69,9 @@ fun HistoryScreen(
     val sections by viewModel.sections.collectAsStateWithLifecycle()
     val totalWatchedMs by viewModel.totalWatchedMs.collectAsStateWithLifecycle()
     var showClearDialog by remember { mutableStateOf(false) }
-    var pendingDelete by remember { mutableStateOf<WatchHistoryEntity?>(null) }
+    var pendingDelete by remember { mutableStateOf<HistoryItem?>(null) }
+    var detail by remember { mutableStateOf<WatchedTitleEntity?>(null) }
+    val context = LocalContext.current
 
     Column(modifier.fillMaxSize()) {
         Row(
@@ -102,20 +116,46 @@ fun HistoryScreen(
             }
         }
 
-        pendingDelete?.let { entity ->
+        pendingDelete?.let { item ->
+            val title = when (item) {
+                is PlayedItem -> item.entity.title
+                is MarkedItem -> item.title.title
+            }
             AlertDialog(
                 onDismissRequest = { pendingDelete = null },
                 title = { Text("Remove from history?") },
-                text = { Text("\"${entity.title}\" will be removed from your watch history.") },
+                text = { Text("\"$title\" will be removed from your watch history.") },
                 confirmButton = {
                     TextButton(onClick = {
-                        viewModel.delete(entity)
+                        when (item) {
+                            is PlayedItem -> viewModel.delete(item.entity)
+                            is MarkedItem -> viewModel.delete(item.title)
+                        }
                         pendingDelete = null
                     }) { Text("Remove") }
                 },
                 dismissButton = {
                     TextButton(onClick = { pendingDelete = null }) { Text("Cancel") }
                 },
+            )
+        }
+
+        detail?.let { entity ->
+            TitleDetailDialog(
+                entity = entity.toWatchlist(),
+                primaryActionLabel = "Unwatched",
+                onPrimaryAction = {
+                    viewModel.markUnwatched(entity)
+                    detail = null
+                    Toast.makeText(
+                        context,
+                        "\"${entity.title}\" moved back to your watch list.",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                },
+                onRemove = { viewModel.delete(entity); detail = null },
+                onDismiss = { detail = null },
+                extraLine = "Marked watched: ${watchedDateFormat.format(Date(entity.watchedAt))}",
             )
         }
 
@@ -164,8 +204,16 @@ fun HistoryScreen(
                         modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
                     )
                 }
-                items(section.items, key = { it.entity.videoId }) { item ->
-                    HistoryCard(item, onPlay, onLongPress = { pendingDelete = it })
+                items(section.items, key = { it.key }) { item ->
+                    when (item) {
+                        is PlayedItem ->
+                            HistoryCard(item, onPlay, onLongPress = { pendingDelete = item })
+                        is MarkedItem -> MarkedCard(
+                            item,
+                            onClick = { detail = item.title },
+                            onLongPress = { pendingDelete = item },
+                        )
+                    }
                 }
             }
         }
@@ -187,9 +235,9 @@ private fun formatWatchedTotal(ms: Long): String {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun HistoryCard(
-    item: HistoryItem,
+    item: PlayedItem,
     onPlay: (WatchHistoryEntity) -> Unit,
-    onLongPress: (WatchHistoryEntity) -> Unit,
+    onLongPress: () -> Unit,
 ) {
     val entity = item.entity
     // Artwork priority: the TMDB movie poster first, then the cached frame, else decode the live video
@@ -215,7 +263,7 @@ private fun HistoryCard(
             .clip(MaterialTheme.shapes.large)
             .combinedClickable(
                 onClick = { if (item.available) onPlay(entity) },
-                onLongClick = { onLongPress(entity) },
+                onLongClick = onLongPress,
             )
             .padding(4.dp),
     ) {
@@ -229,6 +277,70 @@ private fun HistoryCard(
                     .clip(RoundedCornerShape(18.dp))
                     .alpha(if (item.available) 1f else 0.45f),
             )
+        }
+        Text(
+            text = entity.title,
+            style = VideoTitleTextStyle,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 6.dp, start = 2.dp, end = 2.dp),
+        )
+    }
+}
+
+private val watchedDateFormat: DateFormat = DateFormat.getDateInstance(DateFormat.MEDIUM)
+
+/**
+ * A Watch List title marked watched. Same footprint as [HistoryCard] so the wall stays even; a small
+ * "Watched" tag on the poster tells it apart from something played in the app. Tap for details.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun MarkedCard(
+    item: MarkedItem,
+    onClick: () -> Unit,
+    onLongPress: () -> Unit,
+) {
+    val entity = item.title
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.large)
+            .combinedClickable(onClick = onClick, onLongClick = onLongPress)
+            .padding(4.dp),
+    ) {
+        Box {
+            VideoThumbnail(
+                uri = entity.posterUrl.orEmpty(),
+                isPoster = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(2f / 3f)
+                    .clip(RoundedCornerShape(18.dp)),
+            )
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(6.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f))
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(12.dp),
+                )
+                Text(
+                    text = "Watched",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+            }
         }
         Text(
             text = entity.title,

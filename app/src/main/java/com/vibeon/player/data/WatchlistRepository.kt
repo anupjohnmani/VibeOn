@@ -1,8 +1,12 @@
 package com.vibeon.player.data
 
 import android.content.Context
+import androidx.room.withTransaction
 import com.vibeon.player.data.db.VibeOnDatabase
+import com.vibeon.player.data.db.WatchedTitleEntity
 import com.vibeon.player.data.db.WatchlistEntity
+import com.vibeon.player.data.db.toWatched
+import com.vibeon.player.data.db.toWatchlist
 import com.vibeon.player.data.poster.TmdbDetails
 import com.vibeon.player.data.poster.TmdbService
 import com.vibeon.player.data.poster.TmdbTitle
@@ -27,7 +31,9 @@ class WatchlistRepository(
     private val tmdb: TmdbService = TmdbService(),
 ) {
 
-    private val dao = VibeOnDatabase.get(context).watchlistDao()
+    private val db = VibeOnDatabase.get(context)
+    private val dao = db.watchlistDao()
+    private val watchedDao = db.watchedTitleDao()
 
     /** False when no TMDB key is configured — the search UI says so instead of returning nothing. */
     val isSearchEnabled: Boolean get() = tmdb.isEnabled
@@ -54,6 +60,33 @@ class WatchlistRepository(
     suspend fun remove(entity: WatchlistEntity) = withContext(Dispatchers.IO) {
         dao.delete(entity.tmdbId, entity.mediaType)
     }
+
+    /** Titles marked watched, newest first — shown on the History tab rather than the Watch List. */
+    fun observeWatched(): Flow<List<WatchedTitleEntity>> = watchedDao.observeAll()
+
+    /** Moves a title off the Watch List and onto the History timeline, in one transaction. */
+    suspend fun markWatched(entity: WatchlistEntity) = withContext(Dispatchers.IO) {
+        db.withTransaction {
+            watchedDao.upsert(entity.toWatched(watchedAt = System.currentTimeMillis()))
+            dao.delete(entity.tmdbId, entity.mediaType)
+        }
+    }
+
+    /** Undoes [markWatched]: back onto the Watch List with its original details and date added. */
+    suspend fun markUnwatched(entity: WatchedTitleEntity) = withContext(Dispatchers.IO) {
+        db.withTransaction {
+            dao.upsert(entity.toWatchlist())
+            watchedDao.delete(entity.tmdbId, entity.mediaType)
+        }
+    }
+
+    /** Drops a watched title from History altogether (it does not go back on the Watch List). */
+    suspend fun removeWatched(entity: WatchedTitleEntity) = withContext(Dispatchers.IO) {
+        watchedDao.delete(entity.tmdbId, entity.mediaType)
+    }
+
+    /** Part of "Clear history": forgets every title marked watched. */
+    suspend fun clearWatched() = withContext(Dispatchers.IO) { watchedDao.clearAll() }
 
     /**
      * Pull-to-refresh: re-fetches TMDB details for every title that is missing artwork, description

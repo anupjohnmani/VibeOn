@@ -88,6 +88,12 @@ class WatchlistViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun remove(entity: WatchlistEntity) = viewModelScope.launch { repo.remove(entity) }
 
+    /** Moves [entity] to the History tab; the toast says where it went, since it leaves the wall. */
+    fun markWatched(entity: WatchlistEntity) = viewModelScope.launch {
+        repo.markWatched(entity)
+        _message.value = "\"${entity.title}\" moved to history."
+    }
+
     private val _isRefreshing = MutableStateFlow(false)
     val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
 

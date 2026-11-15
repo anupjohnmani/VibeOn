@@ -5,7 +5,9 @@ import android.content.SharedPreferences
 import android.net.Uri
 import com.vibeon.player.data.WatchHistoryRepository
 import com.vibeon.player.data.db.VibeOnDatabase
+import androidx.room.withTransaction
 import com.vibeon.player.data.db.WatchHistoryEntity
+import com.vibeon.player.data.db.WatchedTitleEntity
 import com.vibeon.player.data.db.WatchlistEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -29,6 +31,7 @@ class BackupRepository(private val context: Context) {
     private val db = VibeOnDatabase.get(context)
     private val historyDao = db.watchHistoryDao()
     private val watchlistDao = db.watchlistDao()
+    private val watchedDao = db.watchedTitleDao()
 
     private val prefs: SharedPreferences = context.applicationContext
         .getSharedPreferences("vibeon_prefs", Context.MODE_PRIVATE)
@@ -45,6 +48,7 @@ class BackupRepository(private val context: Context) {
     suspend fun export(): Pair<String, BackupSummary> = withContext(Dispatchers.IO) {
         val history = historyDao.all()
         val watchlist = watchlistDao.all()
+        val watched = watchedDao.all()
         val file = BackupFile(
             exportedAt = System.currentTimeMillis(),
             totalWatchedMs = prefs.getLong(WatchHistoryRepository.KEY_TOTAL_WATCHED_MS, 0L),
@@ -74,8 +78,26 @@ class BackupRepository(private val context: Context) {
                     status = it.status,
                 )
             },
+            watched = watched.map {
+                WatchedTitleBackup(
+                    tmdbId = it.tmdbId,
+                    mediaType = it.mediaType,
+                    title = it.title,
+                    year = it.year,
+                    posterUrl = it.posterUrl,
+                    overview = it.overview,
+                    addedAt = it.addedAt,
+                    releaseDate = it.releaseDate,
+                    digitalReleaseDate = it.digitalReleaseDate,
+                    nextEpisodeDate = it.nextEpisodeDate,
+                    nextEpisode = it.nextEpisode,
+                    status = it.status,
+                    watchedAt = it.watchedAt,
+                )
+            },
         )
-        json.encodeToString(file) to BackupSummary(history.size, watchlist.size)
+        // Marked titles are History entries, so they count towards the history total.
+        json.encodeToString(file) to BackupSummary(history.size + watched.size, watchlist.size)
     }
 
     /**
@@ -89,7 +111,9 @@ class BackupRepository(private val context: Context) {
         val parsed = runCatching { json.decodeFromString<BackupFile>(text) }
             .getOrElse { throw BackupFormatException("This file isn't a VibeOn backup.") }
         // A JSON file that isn't ours parses into an all-defaults object rather than failing.
-        if (parsed.exportedAt == 0L && parsed.history.isEmpty() && parsed.watchlist.isEmpty()) {
+        if (parsed.exportedAt == 0L && parsed.history.isEmpty() && parsed.watchlist.isEmpty() &&
+            parsed.watched.isEmpty()
+        ) {
             throw BackupFormatException("This file isn't a VibeOn backup.")
         }
         if (parsed.version > BackupFile.CURRENT_VERSION) {
@@ -99,7 +123,11 @@ class BackupRepository(private val context: Context) {
         }
 
         val historyWritten = mergeHistory(parsed.history)
-        val watchlistWritten = mergeWatchlist(parsed.watchlist)
+        // Watched before watchlist: a title lives in only one of the two, and the watchlist merge
+        // needs the final watched set to tell which side is newer.
+        val (watchedWritten, watchlistWritten) = db.withTransaction {
+            mergeWatched(parsed.watched) to mergeWatchlist(parsed.watchlist)
+        }
         // The lifetime counter only ever grows, so a restore takes whichever side saw more — that
         // also keeps repeat restores from inflating it.
         val currentTotal = prefs.getLong(WatchHistoryRepository.KEY_TOTAL_WATCHED_MS, 0L)
@@ -108,7 +136,7 @@ class BackupRepository(private val context: Context) {
                 .putLong(WatchHistoryRepository.KEY_TOTAL_WATCHED_MS, parsed.totalWatchedMs)
                 .apply()
         }
-        BackupSummary(historyWritten, watchlistWritten)
+        BackupSummary(historyWritten + watchedWritten, watchlistWritten)
     }
 
     /**
@@ -137,13 +165,57 @@ class BackupRepository(private val context: Context) {
         return written
     }
 
-    /** Newest-added-wins per TMDB id + media type. */
+    /**
+     * Newest-mark-wins per TMDB id + media type. A title is on the Watch List *or* marked watched, so
+     * one marked after the device last added it also comes off the device's Watch List — and one the
+     * device re-added since is left alone.
+     */
+    private suspend fun mergeWatched(entries: List<WatchedTitleBackup>): Int {
+        val existing = watchedDao.all().associateBy { it.tmdbId to it.mediaType }
+        val onList = watchlistDao.all().associateBy { it.tmdbId to it.mediaType }
+        var written = 0
+        for (entry in entries) {
+            val id = entry.tmdbId to entry.mediaType
+            val current = existing[id]
+            if (current != null && current.watchedAt >= entry.watchedAt) continue
+            val listed = onList[id]
+            if (listed != null && listed.addedAt > entry.watchedAt) continue
+            watchedDao.upsert(
+                WatchedTitleEntity(
+                    tmdbId = entry.tmdbId,
+                    mediaType = entry.mediaType,
+                    title = entry.title,
+                    year = entry.year,
+                    posterUrl = entry.posterUrl,
+                    overview = entry.overview,
+                    addedAt = entry.addedAt,
+                    releaseDate = entry.releaseDate,
+                    digitalReleaseDate = entry.digitalReleaseDate,
+                    nextEpisodeDate = entry.nextEpisodeDate,
+                    nextEpisode = entry.nextEpisode,
+                    status = entry.status,
+                    watchedAt = entry.watchedAt,
+                ),
+            )
+            if (listed != null) watchlistDao.delete(entry.tmdbId, entry.mediaType)
+            written++
+        }
+        return written
+    }
+
+    /**
+     * Newest-added-wins per TMDB id + media type. Skips titles the device has since marked watched,
+     * so a restore doesn't put them back on the list.
+     */
     private suspend fun mergeWatchlist(entries: List<WatchlistBackup>): Int {
         val existing = watchlistDao.all().associateBy { it.tmdbId to it.mediaType }
+        val watched = watchedDao.all().associateBy { it.tmdbId to it.mediaType }
         var written = 0
         for (entry in entries) {
             val current = existing[entry.tmdbId to entry.mediaType]
             if (current != null && current.addedAt >= entry.addedAt) continue
+            val marked = watched[entry.tmdbId to entry.mediaType]
+            if (marked != null && marked.watchedAt >= entry.addedAt) continue
             watchlistDao.upsert(
                 WatchlistEntity(
                     tmdbId = entry.tmdbId,

@@ -17,6 +17,8 @@ data class BackupFile(
     val totalWatchedMs: Long = 0L,
     val history: List<HistoryBackup> = emptyList(),
     val watchlist: List<WatchlistBackup> = emptyList(),
+    /** Watch List titles marked watched. Older backups lack it; older readers ignore it. */
+    val watched: List<WatchedTitleBackup> = emptyList(),
 ) {
     companion object {
         const val CURRENT_VERSION = 1
@@ -53,6 +55,24 @@ data class WatchlistBackup(
     val nextEpisodeDate: String? = null,
     val nextEpisode: String? = null,
     val status: String? = null,
+)
+
+/** One Watch List title marked watched: the title as it was on the list, plus when it was marked. */
+@Serializable
+data class WatchedTitleBackup(
+    val tmdbId: Long,
+    val mediaType: String,
+    val title: String,
+    val year: Int? = null,
+    val posterUrl: String? = null,
+    val overview: String = "",
+    val addedAt: Long = 0L,
+    val releaseDate: String? = null,
+    val digitalReleaseDate: String? = null,
+    val nextEpisodeDate: String? = null,
+    val nextEpisode: String? = null,
+    val status: String? = null,
+    val watchedAt: Long = 0L,
 )
 
 /** What a backup or restore actually moved, for the confirmation line in Settings. */

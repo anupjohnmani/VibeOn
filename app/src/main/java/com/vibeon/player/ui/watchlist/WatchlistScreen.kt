@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -55,6 +57,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -162,7 +165,8 @@ fun WatchlistScreen(
                             WatchlistCard(
                                 entity = entity,
                                 onClick = { detail = entity },
-                                onLongPress = { pendingRemove = entity },
+                                onMarkWatched = { viewModel.markWatched(entity) },
+                                onRemove = { pendingRemove = entity },
                             )
                         }
                     }
@@ -180,8 +184,10 @@ fun WatchlistScreen(
     }
 
     detail?.let { entity ->
-        DetailDialog(
+        TitleDetailDialog(
             entity = entity,
+            primaryActionLabel = "Watched",
+            onPrimaryAction = { viewModel.markWatched(entity); detail = null },
             onRemove = { viewModel.remove(entity); detail = null },
             onDismiss = { detail = null },
         )
@@ -298,52 +304,80 @@ private fun releaseLines(entity: WatchlistEntity): List<String> {
     }
 }
 
+/** A poster on the wall. Long-press opens a small menu: mark watched, or remove. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun WatchlistCard(
     entity: WatchlistEntity,
     onClick: () -> Unit,
-    onLongPress: () -> Unit,
+    onMarkWatched: () -> Unit,
+    onRemove: () -> Unit,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(MaterialTheme.shapes.large)
-            .combinedClickable(onClick = onClick, onLongClick = onLongPress)
-            .padding(4.dp),
-    ) {
-        VideoThumbnail(
-            uri = entity.posterUrl.orEmpty(),
-            isPoster = true,
+    var menuOpen by remember { mutableStateOf(false) }
+    Box {
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(2f / 3f)
-                .clip(RoundedCornerShape(18.dp)),
-        )
-        Text(
-            text = entity.title,
-            style = VideoTitleTextStyle,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 6.dp, start = 2.dp, end = 2.dp),
-        )
-        Text(
-            text = subtitleOf(entity.mediaType, entity.year),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            modifier = Modifier.padding(top = 2.dp, start = 2.dp, end = 2.dp),
-        )
+                .clip(MaterialTheme.shapes.large)
+                .combinedClickable(onClick = onClick, onLongClick = { menuOpen = true })
+                .padding(4.dp),
+        ) {
+            VideoThumbnail(
+                uri = entity.posterUrl.orEmpty(),
+                isPoster = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(2f / 3f)
+                    .clip(RoundedCornerShape(18.dp)),
+            )
+            Text(
+                text = entity.title,
+                style = VideoTitleTextStyle,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 6.dp, start = 2.dp, end = 2.dp),
+            )
+            Text(
+                text = subtitleOf(entity.mediaType, entity.year),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                modifier = Modifier.padding(top = 2.dp, start = 2.dp, end = 2.dp),
+            )
+        }
+        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+            DropdownMenuItem(
+                text = { Text("Mark as watched") },
+                leadingIcon = { Icon(Icons.Rounded.CheckCircle, contentDescription = null) },
+                onClick = { menuOpen = false; onMarkWatched() },
+            )
+            DropdownMenuItem(
+                text = { Text("Remove") },
+                leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null) },
+                onClick = { menuOpen = false; onRemove() },
+            )
+        }
     }
 }
 
-/** Tap-through detail: the artwork and plot summary plus a direct way off the list. */
+/**
+ * Tap-through detail: the artwork, dates and plot summary, plus [primaryActionLabel] ("Watched" on
+ * the Watch List, "Unwatched" on History), Remove and Close. [extraLine], when set, sits under the
+ * dates — History uses it for when the title was marked watched.
+ *
+ * The three buttons share one full-width row in equal thirds. AlertDialog's own confirm/dismiss slots
+ * right-align and wrap onto a second line once three buttons outgrow a phone-width dialog, so all three
+ * go in the confirm slot and [dismissButton] is left empty.
+ */
 @Composable
-private fun DetailDialog(
+internal fun TitleDetailDialog(
     entity: WatchlistEntity,
+    primaryActionLabel: String,
+    onPrimaryAction: () -> Unit,
     onRemove: () -> Unit,
     onDismiss: () -> Unit,
+    extraLine: String? = null,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -370,7 +404,7 @@ private fun DetailDialog(
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(top = 12.dp),
                 )
-                releaseLines(entity).forEach { line ->
+                (releaseLines(entity) + listOfNotNull(extraLine)).forEach { line ->
                     Text(
                         text = line,
                         style = MaterialTheme.typography.bodySmall,
@@ -386,9 +420,29 @@ private fun DetailDialog(
                 )
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
-        dismissButton = { TextButton(onClick = onRemove) { Text("Remove") } },
+        confirmButton = {
+            Row(Modifier.fillMaxWidth()) {
+                DialogButton(primaryActionLabel, onPrimaryAction)
+                DialogButton("Remove", onRemove)
+                DialogButton("Close", onDismiss)
+            }
+        },
     )
+}
+
+/**
+ * One of [TitleDetailDialog]'s equal-width buttons, label centred and kept to a single line. The
+ * default 12dp side padding leaves too little of a third for "Unwatched", so it's trimmed to 4dp.
+ */
+@Composable
+private fun RowScope.DialogButton(label: String, onClick: () -> Unit) {
+    TextButton(
+        onClick = onClick,
+        modifier = Modifier.weight(1f),
+        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+    ) {
+        Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+    }
 }
 
 /** Search TMDB for a movie or show and add it to the list. Results update as you type. */

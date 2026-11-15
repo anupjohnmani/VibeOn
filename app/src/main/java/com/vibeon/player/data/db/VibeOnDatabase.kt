@@ -13,8 +13,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         PosterEntity::class,
         WatchHistoryEntity::class,
         WatchlistEntity::class,
+        WatchedTitleEntity::class,
     ],
-    version = 9,
+    version = 10,
     exportSchema = false,
 )
 abstract class VibeOnDatabase : RoomDatabase() {
@@ -23,6 +24,7 @@ abstract class VibeOnDatabase : RoomDatabase() {
     abstract fun posterDao(): PosterDao
     abstract fun watchHistoryDao(): WatchHistoryDao
     abstract fun watchlistDao(): WatchlistDao
+    abstract fun watchedTitleDao(): WatchedTitleDao
 
     companion object {
         @Volatile
@@ -130,6 +132,29 @@ abstract class VibeOnDatabase : RoomDatabase() {
             }
         }
 
+        /** v9 → v10: Watch List titles marked as watched, shown on the History timeline. */
+        private val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `watched_title` (" +
+                        "`tmdbId` INTEGER NOT NULL, " +
+                        "`mediaType` TEXT NOT NULL, " +
+                        "`title` TEXT NOT NULL, " +
+                        "`year` INTEGER, " +
+                        "`posterUrl` TEXT, " +
+                        "`overview` TEXT NOT NULL, " +
+                        "`addedAt` INTEGER NOT NULL, " +
+                        "`releaseDate` TEXT, " +
+                        "`digitalReleaseDate` TEXT, " +
+                        "`nextEpisodeDate` TEXT, " +
+                        "`nextEpisode` TEXT, " +
+                        "`status` TEXT, " +
+                        "`watchedAt` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`tmdbId`, `mediaType`))",
+                )
+            }
+        }
+
         fun get(context: Context): VibeOnDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -138,7 +163,7 @@ abstract class VibeOnDatabase : RoomDatabase() {
                     "vibeon.db",
                 ).addMigrations(
                     MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
-                    MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9,
+                    MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10,
                 ).build()
                     .also { instance = it }
             }
