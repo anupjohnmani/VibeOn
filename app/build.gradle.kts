@@ -29,6 +29,8 @@ android {
         targetSdk = 35
         versionCode = 3
         versionName = "1.0.2"
+        // Shown in Settings › About. Update it (ISO yyyy-MM-dd) together with versionName.
+        buildConfigField("String", "RELEASE_DATE", "\"2026-11-18\"")
         vectorDrawables { useSupportLibrary = true }
         buildConfigField("String", "TMDB_API_KEY", "\"$tmdbApiKey\"")
     }

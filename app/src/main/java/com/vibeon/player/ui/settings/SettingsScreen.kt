@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.SdCard
@@ -61,9 +62,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.vibeon.player.BuildConfig
 import com.vibeon.player.data.BackgroundMode
 import com.vibeon.player.data.CONTROLS_TIMEOUT_OPTIONS
 import com.vibeon.player.data.DisconnectAction
@@ -77,10 +80,14 @@ import com.vibeon.player.ui.theme.ThemeMode
 import com.vibeon.player.ui.theme.scaled
 import java.io.File
 import java.text.DateFormat
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import java.util.Date
 
 /**
- * Four-section settings screen. Each section is a collapsible group of rows. Reached from the gear
+ * Sectioned settings screen ending in an About section and a credit line. Each section is a
+ * collapsible group of rows. Reached from the gear
  * icon in the library headers rather than a tab, so it owns a back arrow via [onBack].
  */
 @Composable
@@ -247,6 +254,30 @@ fun SettingsScreen(
                     BackupRestoreRows(viewModel)
                 }
             }
+
+            // --- About ------------------------------------------------------------------------
+            item {
+                SettingsSection("About", Icons.Rounded.Info) {
+                    InfoRow(
+                        title = "Version",
+                        value = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                    )
+                    InfoRow(title = "Release date", value = formatReleaseDate(BuildConfig.RELEASE_DATE))
+                }
+            }
+
+            // Credit line, always visible at the very bottom of the screen.
+            item {
+                Text(
+                    text = "Developed by Anup using Claude Code",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 24.dp),
+                )
+            }
         }
         }
     }
@@ -300,6 +331,27 @@ private fun SwitchRow(
         modifier = Modifier.clickable { onCheckedChange(!checked) },
     )
 }
+
+/** A read-only label / value row (About section). */
+@Composable
+private fun InfoRow(title: String, value: String) {
+    ListItem(
+        headlineContent = { Text(title) },
+        trailingContent = {
+            Text(
+                value,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+    )
+}
+
+/** Formats the build's ISO release date in the device's locale (e.g. "18 Nov 2026"). */
+private fun formatReleaseDate(iso: String): String = runCatching {
+    LocalDate.parse(iso).format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
+}.getOrDefault(iso)
 
 /** A tappable row that kicks off a one-shot action rather than editing a value. */
 @Composable
