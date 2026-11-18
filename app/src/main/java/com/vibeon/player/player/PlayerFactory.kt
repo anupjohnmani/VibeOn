@@ -9,6 +9,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import com.vibeon.player.data.SettingsRepository
+import com.vibeon.player.player.mkv.SeekableMkvExtractorsFactory
 
 /**
  * Central builder for the universal [ExoPlayer] instance.
@@ -41,7 +42,10 @@ object PlayerFactory {
         val settings = SettingsRepository(context).current()
 
         return ExoPlayer.Builder(context, playerSettings.renderersFactory())
-            .setMediaSourceFactory(DefaultMediaSourceFactory(context, extractorsFactory))
+            // MKVs whose Cues sit behind a chain of SeekHeads would otherwise be unseekable.
+            .setMediaSourceFactory(
+                DefaultMediaSourceFactory(context, SeekableMkvExtractorsFactory(context, extractorsFactory)),
+            )
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)

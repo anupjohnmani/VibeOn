@@ -123,8 +123,16 @@ fun PlayerControls(
             onValueChange = { fraction ->
                 if (state.duration > 0L) onSeek((fraction * state.duration).toLong())
             },
+            enabled = !state.seekUnavailable,
             modifier = Modifier.fillMaxWidth(),
         )
+        if (state.seekUnavailable) {
+            Text(
+                text = "Seeking isn't available for this file (it has no seek index)",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.7f),
+            )
+        }
 
         // Equal-width slots, so the controls are evenly spread and all fit even in portrait. Top
         // alignment keeps the icons level if a label wraps to two lines.

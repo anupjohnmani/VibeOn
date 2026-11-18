@@ -22,6 +22,11 @@ data class PlayerUiState(
     val duration: Long = 0L,
     val isControlsVisible: Boolean = true,
     val isBuffering: Boolean = false,
+    /**
+     * True when the loaded file is ready but the player can't seek in it (e.g. an MKV with no seek
+     * index). The scrubber and skip controls are disabled and a short note explains why.
+     */
+    val seekUnavailable: Boolean = false,
     val playbackSpeed: Float = 1f,
     val title: String = "",
     val playbackError: String? = null,

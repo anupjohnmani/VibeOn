@@ -279,6 +279,7 @@ fun ImmersivePlayerScreen(
         // Holding a direction repeats the skip a few times a second, not at the raw key-repeat rate.
         fun skip(event: KeyEvent, forward: Boolean) {
             if (event.repeatCount % REMOTE_SKIP_REPEAT_EVERY != 0) return
+            if (latestState.seekUnavailable) return
             if (forward) latestStepForward() else latestStepBack()
             skipSide = if (forward) 1 else -1
             skipNonce++
@@ -480,6 +481,9 @@ fun ImmersivePlayerScreen(
                     onDoubleTap = { offset ->
                         val third = size.width / 3f
                         when {
+                            // Unseekable file: side double-taps just show the controls (and the
+                            // "no seek index" note) instead of a skip that would do nothing.
+                            latestState.seekUnavailable -> onToggleControls()
                             offset.x < third -> { onStepBack(); skipSide = -1; skipNonce++ }
                             offset.x > 2 * third -> { onStepForward(); skipSide = 1; skipNonce++ }
                             else -> onToggleControls()
@@ -836,6 +840,7 @@ fun ImmersivePlayerScreen(
                 showPlayPause = !(state.isBuffering || player == null),
                 skipBackwardSec = state.skipBackwardSec,
                 skipForwardSec = state.skipForwardSec,
+                skipEnabled = !state.seekUnavailable,
                 onSkipBack = { onStepBack(); controlsInteractionNonce++ },
                 onPlayPause = { onPlayPause(); controlsInteractionNonce++ },
                 onSkipForward = { onStepForward(); controlsInteractionNonce++ },
@@ -900,6 +905,7 @@ private fun CenterTransportControls(
     showPlayPause: Boolean,
     skipBackwardSec: Int,
     skipForwardSec: Int,
+    skipEnabled: Boolean,
     onSkipBack: () -> Unit,
     onPlayPause: () -> Unit,
     onSkipForward: () -> Unit,
@@ -908,7 +914,7 @@ private fun CenterTransportControls(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(40.dp),
     ) {
-        SkipButton(seconds = skipBackwardSec, forward = false, onClick = onSkipBack)
+        SkipButton(seconds = skipBackwardSec, forward = false, enabled = skipEnabled, onClick = onSkipBack)
         Box(modifier = Modifier.size(80.dp), contentAlignment = Alignment.Center) {
             if (showPlayPause) {
                 IconButton(
@@ -927,17 +933,22 @@ private fun CenterTransportControls(
                 }
             }
         }
-        SkipButton(seconds = skipForwardSec, forward = true, onClick = onSkipForward)
+        SkipButton(seconds = skipForwardSec, forward = true, enabled = skipEnabled, onClick = onSkipForward)
     }
 }
 
-/** Circular-arrow skip button with the skip length printed inside (the forward arrow is mirrored). */
+/**
+ * Circular-arrow skip button with the skip length printed inside (the forward arrow is mirrored).
+ * Dimmed and inert when [enabled] is false (the file can't be seeked).
+ */
 @Composable
-private fun SkipButton(seconds: Int, forward: Boolean, onClick: () -> Unit) {
+private fun SkipButton(seconds: Int, forward: Boolean, enabled: Boolean, onClick: () -> Unit) {
     IconButton(
         onClick = onClick,
+        enabled = enabled,
         modifier = Modifier
             .size(60.dp)
+            .graphicsLayer { alpha = if (enabled) 1f else 0.4f }
             .clip(CircleShape)
             .background(Color.Black.copy(alpha = 0.35f)),
     ) {

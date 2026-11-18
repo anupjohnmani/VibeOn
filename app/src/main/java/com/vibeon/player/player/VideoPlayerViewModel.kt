@@ -13,6 +13,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
@@ -142,8 +143,11 @@ class VideoPlayerViewModel(application: Application) : AndroidViewModel(applicat
                     duration = (c?.duration ?: 0L).coerceAtLeast(0L),
                 )
             }
+            refreshSeekable()
             if (state == Player.STATE_ENDED) handleCompletion()
         }
+
+        override fun onTimelineChanged(timeline: Timeline, reason: Int) = refreshSeekable()
 
         override fun onPlayerError(error: PlaybackException) {
             _ui.update { it.copy(playbackError = error.errorCodeName) }
@@ -217,7 +221,18 @@ class VideoPlayerViewModel(application: Application) : AndroidViewModel(applicat
                 subtitleTracks = next.currentTracks.toOptions(C.TRACK_TYPE_TEXT),
             )
         }
+        refreshSeekable()
         if (next.isPlaying) startPositionTicker()
+    }
+
+    /**
+     * Mirrors whether the active player can seek in the current item. Only judged once the item is
+     * READY: before that the timeline is a placeholder that always reads as unseekable.
+     */
+    private fun refreshSeekable() {
+        val c = activePlayer ?: return
+        val unavailable = c.playbackState == Player.STATE_READY && !c.isCurrentMediaItemSeekable
+        if (_ui.value.seekUnavailable != unavailable) _ui.update { it.copy(seekUnavailable = unavailable) }
     }
 
     /** Cast session connected: hand the current position to the receiver and pause locally. */
@@ -439,6 +454,7 @@ class VideoPlayerViewModel(application: Application) : AndroidViewModel(applicat
                 title = req.title,
                 playbackError = null,
                 currentPosition = 0L,
+                seekUnavailable = false,
                 audioTracks = emptyList(),
                 subtitleTracks = emptyList(),
             )
@@ -533,6 +549,9 @@ class VideoPlayerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun seekTo(positionMs: Long) {
+        // The player would ignore it, and the optimistic position update below would make the
+        // scrubber jump and snap back.
+        if (_ui.value.seekUnavailable) return
         activePlayer?.seekTo(positionMs)
         _ui.update { it.copy(currentPosition = positionMs) }
     }
