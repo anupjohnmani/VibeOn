@@ -27,8 +27,8 @@ android {
         applicationId = "com.vibeon.player"
         minSdk = 33
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = 3
+        versionName = "1.0.2"
         vectorDrawables { useSupportLibrary = true }
         buildConfigField("String", "TMDB_API_KEY", "\"$tmdbApiKey\"")
     }
