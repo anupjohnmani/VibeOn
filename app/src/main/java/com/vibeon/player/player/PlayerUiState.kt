@@ -13,6 +13,19 @@ data class TrackOption(val id: String, val label: String, val selected: Boolean)
 data class AudioOutputOption(val id: Int?, val label: String, val selected: Boolean)
 
 /**
+ * A device in the "Cast to" picker. [id] is a DLNA renderer's UDN/control URL (prefixed `dlna:`) or
+ * a Google Cast MediaRouter route id (prefixed `gcast:`); [connected] marks the current target.
+ */
+data class CastTarget(
+    val id: String,
+    val name: String,
+    val kind: Kind,
+    val connected: Boolean = false,
+) {
+    enum class Kind { DLNA, GOOGLE_CAST }
+}
+
+/**
  * Immutable snapshot of everything the player UI needs to render. Exposed from
  * [VideoPlayerViewModel] as a single observable state object so Compose recomposes cleanly.
  */
@@ -61,6 +74,18 @@ data class PlayerUiState(
     val castDeviceName: String? = null,
     /** Set when a file can't be cast directly (unsupported container/codec); shown as a banner. */
     val castWarning: String? = null,
+    // --- Cast device picker (DLNA TVs + Google Cast) -----------------------------------------------
+    /** Devices offered by the "Cast to" picker while it's open. */
+    val castTargets: List<CastTarget> = emptyList(),
+    /** True while the picker is actively scanning the network. */
+    val isScanningCastTargets: Boolean = false,
+    // --- DLNA audio (while casting to a DLNA TV) ------------------------------------------------------
+    /** True while casting to a DLNA TV (vs Google Cast); enables TV audio language/output options. */
+    val isDlnaCasting: Boolean = false,
+    /** Where cast audio plays: null = the TV's speakers, else the phone output device id. */
+    val castAudioDeviceId: Int? = null,
+    /** User lip-sync offset for phone audio while casting (ms; + delays the phone's audio). */
+    val castAudioDelayMs: Int = 0,
 ) {
     /** Subtitles are off when no subtitle track is currently selected. */
     val subtitlesOff: Boolean get() = subtitleTracks.none { it.selected }

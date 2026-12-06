@@ -23,6 +23,7 @@ import androidx.media3.cast.CastPlayer
 import androidx.media3.cast.SessionAvailabilityListener
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import androidx.mediarouter.media.MediaRouter
 import com.google.android.gms.cast.framework.CastContext
 import com.google.android.gms.cast.framework.CastSession
 import com.google.android.gms.cast.framework.SessionManagerListener
@@ -31,7 +32,13 @@ import java.util.Locale
 import com.vibeon.player.cast.CastCompatibility
 import com.vibeon.player.cast.CastContextProvider
 import com.vibeon.player.cast.CastMimeTypes
+import com.vibeon.player.cast.DlnaCastService
+import com.vibeon.player.cast.DlnaPlayer
+import com.vibeon.player.cast.DlnaRenderer
+import com.vibeon.player.cast.DlnaRendererDiscovery
 import com.vibeon.player.cast.LocalMediaHttpServer
+import com.vibeon.player.cast.MkvTrackRewriter
+import com.vibeon.player.cast.RemoteAudioSync
 import com.vibeon.player.cast.MkvSubtitleExtractor
 import com.vibeon.player.cast.VibeOnMediaItemConverter
 import com.vibeon.player.data.PlaybackStateRepository
@@ -77,6 +84,51 @@ class VideoPlayerViewModel(application: Application) : AndroidViewModel(applicat
     private var castContext: CastContext? = null
     private var castPlayer: CastPlayer? = null
     private val httpServer = LocalMediaHttpServer(application)
+
+    // --- DLNA casting (smart TVs that aren't Google Cast receivers, e.g. Hisense VIDAA) --------
+    /** Non-null while playback is on a DLNA renderer. */
+    private var dlnaPlayer: DlnaPlayer? = null
+    private var dlnaRenderers: List<DlnaRenderer> = emptyList()
+    private var castScanJob: Job? = null
+    private var castPickerOpen = false
+    private val mediaRouter: MediaRouter by lazy { MediaRouter.getInstance(application) }
+
+    /** Matroska track number of the audio track the TV was loaded with (null: header untouched). */
+    private var tvAudioTrackNumber: Long? = null
+
+    // "Listen on phone" while casting: the TV shows the video muted, the phone plays the audio.
+    /** Phone output device the cast audio plays on; null = the TV's own speakers. */
+    private var castAudioDeviceId: Int? = null
+    /** The phone's output pin before headset mode, restored when audio goes back to the TV. */
+    private var outputBeforeCastAudio: Int? = null
+    private var audioSync: RemoteAudioSync? = null
+
+    /** Google Cast session active (the Cast receiver owns tracks/audio; local overrides don't apply). */
+    private val googleCasting: Boolean get() = _ui.value.isCasting && dlnaPlayer == null
+
+    /**
+     * While DLNA-casting, the local controller (prepared on the same file, paused) is the source of
+     * truth for the track list: the DLNA player itself knows no tracks.
+     */
+    private val localTracksListener = object : Player.Listener {
+        override fun onTracksChanged(tracks: Tracks) {
+            if (dlnaPlayer == null) return
+            currentTracks = tracks
+            _ui.update { it.copy(audioTracks = tracks.toOptions(C.TRACK_TYPE_AUDIO), subtitleTracks = emptyList()) }
+            restorePendingTrackSelections(tracks)
+        }
+    }
+
+    /** Keeps the picker's Google Cast entries live while it's open. */
+    private val routerCallback = object : MediaRouter.Callback() {
+        override fun onRouteAdded(router: MediaRouter, route: MediaRouter.RouteInfo) = publishCastTargets()
+        override fun onRouteRemoved(router: MediaRouter, route: MediaRouter.RouteInfo) = publishCastTargets()
+        override fun onRouteChanged(router: MediaRouter, route: MediaRouter.RouteInfo) = publishCastTargets()
+        override fun onRouteSelected(router: MediaRouter, route: MediaRouter.RouteInfo, reason: Int) =
+            publishCastTargets()
+        override fun onRouteUnselected(router: MediaRouter, route: MediaRouter.RouteInfo, reason: Int) =
+            publishCastTargets()
+    }
 
     /**
      * The player currently driving the UI + controls: the local [controller] normally, or the
@@ -164,6 +216,7 @@ class VideoPlayerViewModel(application: Application) : AndroidViewModel(applicat
         }
 
         override fun onTracksChanged(tracks: Tracks) {
+            if (activePlayer is DlnaPlayer) return // tracks come from the local controller then
             currentTracks = tracks
             _ui.update {
                 it.copy(
@@ -210,15 +263,18 @@ class VideoPlayerViewModel(application: Application) : AndroidViewModel(applicat
         activePlayer = next
         next.addListener(listener)
         _player.value = next
-        currentTracks = next.currentTracks
+        // A DLNA TV knows no tracks; list the local controller's (same file) so language stays switchable.
+        val dlna = next is DlnaPlayer
+        val trackSource = if (dlna) controller ?: next else next
+        currentTracks = trackSource.currentTracks
         _ui.update {
             it.copy(
                 isPlaying = next.isPlaying,
                 playbackSpeed = next.playbackParameters.speed,
                 duration = next.duration.coerceAtLeast(0L),
                 currentPosition = next.currentPosition.coerceAtLeast(0L),
-                audioTracks = next.currentTracks.toOptions(C.TRACK_TYPE_AUDIO),
-                subtitleTracks = next.currentTracks.toOptions(C.TRACK_TYPE_TEXT),
+                audioTracks = trackSource.currentTracks.toOptions(C.TRACK_TYPE_AUDIO),
+                subtitleTracks = if (dlna) emptyList() else trackSource.currentTracks.toOptions(C.TRACK_TYPE_TEXT),
             )
         }
         refreshSeekable()
@@ -248,7 +304,9 @@ class VideoPlayerViewModel(application: Application) : AndroidViewModel(applicat
                 return
             }
         }
-        val startPos = controller?.currentPosition?.coerceAtLeast(0L) ?: 0L
+        // Switching from a DLNA TV straight to a Cast device: carry its position over.
+        val startPos = (dlnaPlayer?.currentPosition ?: controller?.currentPosition)?.coerceAtLeast(0L) ?: 0L
+        releaseDlnaPlayer()
         controller?.pause()
         setActivePlayer(cp)
         _ui.update {
@@ -269,6 +327,8 @@ class VideoPlayerViewModel(application: Application) : AndroidViewModel(applicat
      * Whether it then keeps playing or pauses follows the user's [DisconnectAction] preference.
      */
     private fun stopCasting() {
+        // A DLNA session may have taken over from this Cast session already; leave it alone.
+        if (dlnaPlayer != null) return
         val resumePos = castPlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L
         controller?.let { local ->
             setActivePlayer(local)
@@ -361,6 +421,321 @@ class VideoPlayerViewModel(application: Application) : AndroidViewModel(applicat
         })
     }
 
+    // --- "Cast to" picker ------------------------------------------------------------------------
+
+    /**
+     * Opens the device picker: scans for DLNA TVs (repeating while open, since SSDP is lossy) and
+     * asks MediaRouter to actively discover Google Cast devices. Main thread.
+     */
+    fun openCastPicker() {
+        if (castPickerOpen) return
+        castPickerOpen = true
+        castContext?.mergedSelector?.let { selector ->
+            mediaRouter.addCallback(selector, routerCallback, MediaRouter.CALLBACK_FLAG_PERFORM_ACTIVE_SCAN)
+        }
+        publishCastTargets()
+        val app = getApplication<Application>()
+        castScanJob = viewModelScope.launch {
+            while (isActive) {
+                _ui.update { it.copy(isScanningCastTargets = true) }
+                val found = DlnaRendererDiscovery.discover(app) { renderer ->
+                    // List each TV the moment it answers rather than after the whole search.
+                    viewModelScope.launch { mergeDlnaRenderers(listOf(renderer)) }
+                }
+                mergeDlnaRenderers(found)
+                _ui.update { it.copy(isScanningCastTargets = false) }
+                publishCastTargets()
+                delay(CAST_RESCAN_MS)
+            }
+        }
+    }
+
+    /** Merges [found] in, so a device that missed one SSDP round doesn't flicker out of the list. */
+    private fun mergeDlnaRenderers(found: List<DlnaRenderer>) {
+        if (!castPickerOpen) return
+        dlnaRenderers = (found + dlnaRenderers).distinctBy { it.key }.sortedBy { it.friendlyName.lowercase() }
+        publishCastTargets()
+    }
+
+    fun closeCastPicker() {
+        if (!castPickerOpen) return
+        castPickerOpen = false
+        castScanJob?.cancel()
+        castScanJob = null
+        runCatching { mediaRouter.removeCallback(routerCallback) }
+        _ui.update { it.copy(isScanningCastTargets = false) }
+    }
+
+    /** True when [id] (a picker entry) is a DLNA TV, which streams from this phone. */
+    fun isDlnaTarget(id: String): Boolean = id.startsWith(DLNA_PREFIX)
+
+    /** Starts casting to the picked device (DLNA TV or Google Cast route). */
+    fun selectCastTarget(id: String) {
+        when {
+            id.startsWith(DLNA_PREFIX) -> {
+                val key = id.removePrefix(DLNA_PREFIX)
+                dlnaRenderers.firstOrNull { it.key == key }?.let(::startDlnaCasting)
+            }
+            id.startsWith(GCAST_PREFIX) -> {
+                val routeId = id.removePrefix(GCAST_PREFIX)
+                val route = mediaRouter.routes.firstOrNull { it.id == routeId } ?: return
+                // Hand off from a DLNA TV (paused locally); the Cast session takes over in startCasting().
+                stopDlnaCasting(resumeLocally = false)
+                mediaRouter.selectRoute(route) // the Cast framework starts the session from this
+            }
+        }
+        closeCastPicker()
+    }
+
+    /** Stops casting (either kind) and resumes on the phone per the disconnect preference. */
+    fun disconnectCast() {
+        if (dlnaPlayer != null) {
+            stopDlnaCasting()
+        } else {
+            castContext?.sessionManager?.endCurrentSession(true) // → onCastSessionUnavailable
+        }
+        closeCastPicker()
+    }
+
+    private fun publishCastTargets() {
+        val connectedDlna = dlnaPlayer?.renderer
+        val dlna = (listOfNotNull(connectedDlna) + dlnaRenderers)
+            .distinctBy { it.key }
+            .map {
+                CastTarget(DLNA_PREFIX + it.key, it.friendlyName, CastTarget.Kind.DLNA, it.key == connectedDlna?.key)
+            }
+        val selector = castContext?.mergedSelector
+        val google = if (selector == null) emptyList() else mediaRouter.routes
+            .filter { !it.isDefaultOrBluetooth && it.isEnabled && it.matchesSelector(selector) }
+            .map {
+                CastTarget(GCAST_PREFIX + it.id, it.name, CastTarget.Kind.GOOGLE_CAST, it.isSelected && dlnaPlayer == null)
+            }
+        _ui.update { it.copy(castTargets = dlna + google) }
+    }
+
+    private val DlnaRenderer.key: String get() = udn.ifBlank { avTransportUrl }
+
+    // --- DLNA session -----------------------------------------------------------------------------
+
+    private fun startDlnaCasting(renderer: DlnaRenderer) {
+        if (dlnaPlayer?.renderer?.key == renderer.key) return
+        val startPos = (activePlayer?.currentPosition ?: 0L).coerceAtLeast(0L)
+        // Only one remote target at a time. stopCasting() stands down while dlnaPlayer is set, so
+        // ending the Cast session here doesn't bounce playback back to the phone.
+        val endGoogleCast = castPlayer?.isCastSessionAvailable == true
+        releaseDlnaPlayer()
+        controller?.pause()
+        val p = DlnaPlayer(renderer) { reason -> onDlnaSessionLost(reason) }
+        dlnaPlayer = p
+        // Keeps streaming to the TV (and polling it) while the phone is locked or backgrounded.
+        DlnaCastService.start(getApplication(), renderer.friendlyName)
+        // Checked directly on later scans, so it's listed even when it skips an SSDP reply.
+        DlnaRendererDiscovery.remember(getApplication(), renderer)
+        setActivePlayer(p)
+        _ui.update {
+            it.copy(
+                isCasting = true,
+                isDlnaCasting = true,
+                castDeviceName = renderer.friendlyName,
+                castWarning = null,
+                playbackError = null,
+            )
+        }
+        if (endGoogleCast) castContext?.sessionManager?.endCurrentSession(true)
+        publishCastTargets()
+        loadOntoDlna(startPos)
+    }
+
+    /**
+     * Serves [currentUri] over the LAN and hands it to the DLNA TV at [startPositionMs].
+     *
+     * For an MKV with several audio tracks, the served header is rewritten so the TV plays
+     * [audioTrackNumber] (the phone's current choice by default) — DLNA itself can't pick tracks.
+     * With [requireAudioSwitch], nothing is reloaded if that rewrite isn't possible (a banner says
+     * why), so a failed language switch doesn't interrupt playback.
+     */
+    private fun loadOntoDlna(
+        startPositionMs: Long,
+        audioTrackNumber: Long? = selectedAudioTrackNumber(),
+        requireAudioSwitch: Boolean = false,
+    ) {
+        val p = dlnaPlayer ?: return
+        val uri = currentUri ?: return
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val mime = withContext(Dispatchers.IO) { CastMimeTypes.resolve(app, uri) }
+            val patch = audioTrackNumber?.let { n ->
+                withContext(Dispatchers.IO) { MkvTrackRewriter.buildAudioPatch(app, uri, n) }
+            }
+            if (requireAudioSwitch && patch == null) {
+                _ui.update { it.copy(castWarning = TV_LANGUAGE_UNSUPPORTED) }
+                return@launch
+            }
+            val ip = withContext(Dispatchers.IO) { LocalMediaHttpServer.deviceLanIp() }
+            if (ip == null) {
+                onDlnaSessionLost("No Wi-Fi connection for casting")
+                return@launch
+            }
+            val url = withContext(Dispatchers.IO) {
+                // A fresh token per load: TVs may cache by URL and ignore an identical one.
+                val token = httpServer.register(uri, mime, patch)
+                httpServer.startIfNeeded()
+                LocalMediaHttpServer.buildUrl(ip, httpServer.listeningPort, token)
+            }
+            if (dlnaPlayer !== p) return@launch
+            tvAudioTrackNumber = if (patch != null) audioTrackNumber else null
+            val knownDuration = controller?.duration?.takeIf { it > 0 } ?: 0L
+            audioSync?.onTvSeek()
+            p.load(url, mime, currentTitle, startPositionMs, knownDuration)
+        }
+    }
+
+    /** Matroska track number of the local controller's selected audio track (Format.id), if any. */
+    private fun selectedAudioTrackNumber(): Long? {
+        val tracks = controller?.currentTracks ?: return null
+        for (group in tracks.groups) {
+            if (group.type != C.TRACK_TYPE_AUDIO) continue
+            for (i in 0 until group.length) {
+                if (group.isTrackSelected(i)) return group.getTrackFormat(i).id?.toLongOrNull()
+            }
+        }
+        return null
+    }
+
+    /** Matroska track number for a "groupIndex:trackIndex" option id (Media3 uses it as Format.id). */
+    private fun trackNumberOf(id: String): Long? {
+        val (groupIndex, trackIndex) = id.split(":").let { it[0].toInt() to it[1].toInt() }
+        return currentTracks.groups.getOrNull(groupIndex)?.getTrackFormat(trackIndex)?.id?.toLongOrNull()
+    }
+
+    /** A language was picked while DLNA-casting: reload the TV in it, unless audio is on the phone. */
+    private fun onDlnaAudioTrackChosen(id: String) {
+        val p = dlnaPlayer ?: return
+        if (castAudioDeviceId != null) return // phone audio: the local override already switched it
+        val number = trackNumberOf(id)
+        if (number == null) {
+            _ui.update { it.copy(castWarning = TV_LANGUAGE_UNSUPPORTED) }
+            return
+        }
+        if (number == tvAudioTrackNumber) return
+        loadOntoDlna(p.currentPosition.coerceAtLeast(0L), number, requireAudioSwitch = true)
+    }
+
+    // --- Cast audio output: TV speakers <-> phone/headset -----------------------------------------------
+
+    /**
+     * Routes cast audio to the TV ([deviceId] null) or to a phone output (e.g. a Bluetooth headset).
+     * Phone audio mutes the TV and plays the local player (video disabled) kept in sync with the TV.
+     */
+    private fun setCastAudioOutput(deviceId: Int?) {
+        val p = dlnaPlayer ?: return
+        val c = controller ?: return
+        if (deviceId == castAudioDeviceId) return
+        if (deviceId == null) {
+            exitPhoneAudio(unmuteTv = true, restoreTvLanguage = true)
+            return
+        }
+        if (castAudioDeviceId == null) {
+            outputBeforeCastAudio = AudioOutputController.selectedId.value
+            p.setTvMuted(true)
+            c.trackSelectionParameters = c.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true) // audio only: saves decoding + battery
+                .build()
+            val sync = RemoteAudioSync(c) { _ui.value.castAudioDelayMs.toLong() }
+            audioSync = sync
+            sync.start()
+            p.onPositionSample = { sample -> audioSync?.onSample(sample) }
+            p.setFastPolling(true)
+            if (!p.canMute) {
+                _ui.update { it.copy(castWarning = "This TV can't be muted from the app. Turn its volume down.") }
+            }
+        }
+        AudioOutputController.select(deviceId)
+        castAudioDeviceId = deviceId
+        _ui.update { it.copy(castAudioDeviceId = deviceId) }
+    }
+
+    /**
+     * Leaves "listen on phone": stops the local audio, re-enables its video, restores the phone's
+     * previous output and (optionally) unmutes the TV and reloads it in the language chosen meanwhile.
+     */
+    private fun exitPhoneAudio(unmuteTv: Boolean, restoreTvLanguage: Boolean) {
+        if (castAudioDeviceId == null) return
+        val p = dlnaPlayer
+        audioSync?.stop()
+        audioSync = null
+        p?.onPositionSample = null
+        p?.setFastPolling(false)
+        controller?.let { c ->
+            c.pause()
+            c.trackSelectionParameters = c.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false)
+                .build()
+        }
+        AudioOutputController.select(outputBeforeCastAudio)
+        castAudioDeviceId = null
+        _ui.update { it.copy(castAudioDeviceId = null) }
+        if (p != null && unmuteTv) p.setTvMuted(false)
+        if (p != null && restoreTvLanguage) {
+            val chosen = selectedAudioTrackNumber()
+            if (tvAudioTrackNumber != null && chosen != null && chosen != tvAudioTrackNumber) {
+                loadOntoDlna(p.currentPosition.coerceAtLeast(0L), chosen, requireAudioSwitch = true)
+            }
+        }
+    }
+
+    /** Lip-sync offset for phone audio while casting; persisted, applied live by the sync engine. */
+    fun setCastAudioDelay(ms: Int) = settingsRepo.setCastAudioDelayMs(ms)
+
+    /** The TV stopped on its own or became unreachable: come back to the phone. */
+    private fun onDlnaSessionLost(reason: String?) {
+        stopDlnaCasting()
+        if (reason != null) _ui.update { it.copy(castWarning = reason) }
+    }
+
+    /**
+     * Ends DLNA casting and moves back to the phone at the TV's last position. Playback continues
+     * there per [DisconnectAction] unless [resumeLocally] is false (handing off to another device).
+     */
+    private fun stopDlnaCasting(resumeLocally: Boolean = true) {
+        val p = dlnaPlayer ?: return
+        val resumePos = p.currentPosition.coerceAtLeast(0L)
+        exitPhoneAudio(unmuteTv = true, restoreTvLanguage = false)
+        releaseDlnaPlayer()
+        controller?.let { local ->
+            setActivePlayer(local)
+            local.seekTo(resumePos)
+            if (resumeLocally && settingsRepo.current().disconnectAction == DisconnectAction.CONTINUE) local.play()
+            else local.pause()
+        }
+        _ui.update {
+            it.copy(
+                isCasting = false,
+                isDlnaCasting = false,
+                castDeviceName = null,
+                // Back to the local player: its own track list (incl. subtitles) applies again.
+                subtitleTracks = currentTracks.toOptions(C.TRACK_TYPE_TEXT),
+            )
+        }
+        tvAudioTrackNumber = null
+        httpServer.shutdown()
+        publishCastTargets()
+    }
+
+    /** Releases the DLNA player (which also stops the TV) without touching the local player. */
+    private fun releaseDlnaPlayer() {
+        val p = dlnaPlayer ?: return
+        // Unmute is queued on the DLNA thread ahead of release()'s Stop, so the TV isn't left muted.
+        exitPhoneAudio(unmuteTv = true, restoreTvLanguage = false)
+        dlnaPlayer = null
+        if (activePlayer === p) {
+            p.removeListener(listener)
+            activePlayer = null
+        }
+        p.release()
+        DlnaCastService.stop(getApplication())
+    }
+
     init {
         // Cast support is optional — null when Google Play Services is unavailable (no crash).
         val ctx = CastContextProvider.get(application)
@@ -374,12 +749,16 @@ class VideoPlayerViewModel(application: Application) : AndroidViewModel(applicat
             _ui.update { it.copy(castAvailable = true) }
         }
 
+        // "Stop casting" from the casting notification.
+        viewModelScope.launch { DlnaCastService.stopRequests.collect { if (dlnaPlayer != null) disconnectCast() } }
+
         // Connect to the playback service (starting/binding it as needed).
         val token = SessionToken(application, ComponentName(application, PlaybackService::class.java))
         val future = MediaController.Builder(application, token).buildAsync()
         future.addListener({
             val c = future.get()
             controller = c
+            c.addListener(localTracksListener)
             c.playWhenReady = true
             // Adopt the controller as the active player unless a Cast session is already running.
             if (castPlayer?.isCastSessionAvailable != true) setActivePlayer(c)
@@ -397,7 +776,15 @@ class VideoPlayerViewModel(application: Application) : AndroidViewModel(applicat
                     add(AudioOutputOption(id = null, label = "Auto", selected = selected == null))
                     devices.forEach { add(AudioOutputOption(it.id, it.label, it.id == selected)) }
                 }
-            }.collect { outputs -> _ui.update { it.copy(audioOutputs = outputs) } }
+            }.collect { outputs ->
+                _ui.update { it.copy(audioOutputs = outputs) }
+                // The phone output used for cast audio vanished (headset off/out of range): back to TV.
+                val castOut = castAudioDeviceId
+                if (castOut != null && outputs.none { it.id == castOut }) {
+                    exitPhoneAudio(unmuteTv = true, restoreTvLanguage = true)
+                    _ui.update { it.copy(castWarning = "Headset disconnected. Audio is back on the TV.") }
+                }
+            }
         }
 
         // Mirror playback-related settings into the UI state so the controls + gestures react live.
@@ -414,6 +801,7 @@ class VideoPlayerViewModel(application: Application) : AndroidViewModel(applicat
                         enableDualScreen = s.enableDualScreen,
                         equalizerPreset = s.equalizerPreset,
                         equalizerGains = s.equalizerGains,
+                        castAudioDelayMs = s.castAudioDelayMs,
                     )
                 }
             }
@@ -473,7 +861,11 @@ class VideoPlayerViewModel(application: Application) : AndroidViewModel(applicat
                 .build()
             c.setMediaItem(item, startMs)
             c.prepare()
-            if (_ui.value.isCasting && castPlayer != null) {
+            if (dlnaPlayer != null) {
+                // Already casting to a DLNA TV — keep local paused and send the new video there.
+                c.pause()
+                loadOntoDlna(startMs)
+            } else if (_ui.value.isCasting && castPlayer != null) {
                 // A Cast session is already active — keep local paused and play on the receiver.
                 c.pause()
                 loadOntoCast(startMs)
@@ -486,6 +878,7 @@ class VideoPlayerViewModel(application: Application) : AndroidViewModel(applicat
     fun playPause() {
         val c = activePlayer ?: return
         if (c.isPlaying) {
+            if (castAudioDeviceId != null) controller?.pause() // don't wait for the next TV poll
             c.pause()
             persistPosition()
         } else {
@@ -553,6 +946,7 @@ class VideoPlayerViewModel(application: Application) : AndroidViewModel(applicat
         // scrubber jump and snap back.
         if (_ui.value.seekUnavailable) return
         activePlayer?.seekTo(positionMs)
+        audioSync?.onTvSeek()
         _ui.update { it.copy(currentPosition = positionMs) }
     }
 
@@ -594,18 +988,21 @@ class VideoPlayerViewModel(application: Application) : AndroidViewModel(applicat
      * the audio there, not the phone.
      */
     fun selectAudioOutput(deviceId: Int?) {
+        // DLNA: null = the TV's speakers, an id = listen on that phone output (e.g. a headset).
+        if (dlnaPlayer != null) return setCastAudioOutput(deviceId)
         if (_ui.value.isCasting) return
         AudioOutputController.select(deviceId)
     }
 
     /** Switches the active audio track. [id] is a "groupIndex:trackIndex" from [TrackOption]. */
     fun selectAudioTrack(id: String) {
-        if (_ui.value.isCasting) return
+        if (googleCasting) return
         pendingAudioRestore = null // a manual pick always beats a queued restore
         applyOverride(id, C.TRACK_TYPE_AUDIO)
         selectedAudioLanguage = taggedLanguageForTrack(id)
         selectedAudioIndex = _ui.value.audioTracks.indexOfFirst { it.id == id }.takeIf { it >= 0 }
         persistTrackPreferences()
+        if (dlnaPlayer != null) onDlnaAudioTrackChosen(id)
     }
 
     /** Switches the active subtitle track (and enables text rendering). */
@@ -635,7 +1032,7 @@ class VideoPlayerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     private fun applyOverride(id: String, type: Int) {
-        if (_ui.value.isCasting) return
+        if (googleCasting) return
         val c = controller ?: return
         val (groupIndex, trackIndex) = id.split(":").let { it[0].toInt() to it[1].toInt() }
         val group = currentTracks.groups.getOrNull(groupIndex) ?: return
@@ -697,7 +1094,7 @@ class VideoPlayerViewModel(application: Application) : AndroidViewModel(applicat
      * default selection in place. Runs at most once per type per opened item.
      */
     private fun restorePendingTrackSelections(tracks: Tracks) {
-        if (_ui.value.isCasting) return
+        if (googleCasting) return
         pendingAudioRestore?.let { saved ->
             val candidates = supportedTracksOf(tracks, C.TRACK_TYPE_AUDIO)
             if (candidates.isNotEmpty()) {
@@ -795,6 +1192,9 @@ class VideoPlayerViewModel(application: Application) : AndroidViewModel(applicat
         activePlayer?.removeListener(listener)
         // Tear down Cast: release the CastPlayer and stop the LAN stream. The Cast session itself
         // lives in CastContext; v1 stops streaming to the receiver when the player screen is left.
+        closeCastPicker()
+        releaseDlnaPlayer()
+        controller?.removeListener(localTracksListener)
         castPlayer?.setSessionAvailabilityListener(null)
         castContext?.sessionManager?.removeSessionManagerListener(sessionListener, CastSession::class.java)
         castPlayer?.release()
@@ -821,35 +1221,71 @@ class VideoPlayerViewModel(application: Application) : AndroidViewModel(applicat
 
     /** Maps every supported track of [type] to a [TrackOption], keyed by its full-list position. */
     private fun Tracks.toOptions(type: Int): List<TrackOption> {
-        val options = mutableListOf<TrackOption>()
+        val found = mutableListOf<Pair<String, Format>>()
         groups.forEachIndexed { groupIndex, group ->
             if (group.type != type) return@forEachIndexed
             for (trackIndex in 0 until group.length) {
                 if (!group.isTrackSupported(trackIndex)) continue
-                options += TrackOption(
-                    id = "$groupIndex:$trackIndex",
-                    label = group.getTrackFormat(trackIndex).trackLabel(options.size + 1),
-                    selected = group.isTrackSelected(trackIndex),
-                )
+                found += "$groupIndex:$trackIndex" to group.getTrackFormat(trackIndex)
             }
         }
-        return options
+        val selected = groups.flatMapIndexed { gi, g -> (0 until g.length).filter { g.isTrackSelected(it) }.map { "$gi:$it" } }.toSet()
+        // Name tracks by language; only when two share a name, add what tells them apart.
+        val base = found.mapIndexed { i, (_, f) -> f.trackLabel(i + 1) }
+        return found.mapIndexed { i, (id, f) ->
+            val label = if (base.count { it == base[i] } > 1) "${base[i]} · ${f.trackDetail(type, i + 1)}" else base[i]
+            TrackOption(id = id, label = label, selected = id in selected)
+        }
     }
 
-    /** A human-friendly track name: explicit label, else the language's display name, else a number. */
+    /**
+     * A human-friendly track name: the language's display name, else the file's own track label,
+     * else a number. Language comes first because release groups often stamp the same label (e.g. a
+     * channel name) on every track, which would make the choices indistinguishable.
+     */
     private fun Format.trackLabel(ordinal: Int): String {
-        label?.takeIf { it.isNotBlank() }?.let { return it }
         val lang = language
         if (lang != null && lang != "und") {
+            runCatching { Locale.forLanguageTag(lang).displayLanguage }
+                .getOrNull()?.takeIf { it.isNotBlank() && it != lang }?.let { return it }
             runCatching { Locale(lang).displayLanguage }
                 .getOrNull()?.takeIf { it.isNotBlank() }?.let { return it }
             return lang
         }
+        label?.takeIf { it.isNotBlank() }?.let { return it }
         return "Track $ordinal"
+    }
+
+    /** Distinguishes same-language tracks: codec + channels for audio, the file's label for others. */
+    private fun Format.trackDetail(type: Int, ordinal: Int): String {
+        if (type == C.TRACK_TYPE_AUDIO) {
+            val codec = when (sampleMimeType) {
+                MimeTypes.AUDIO_AC3 -> "Dolby Digital"
+                MimeTypes.AUDIO_E_AC3, MimeTypes.AUDIO_E_AC3_JOC -> "Dolby Digital+"
+                MimeTypes.AUDIO_TRUEHD -> "TrueHD"
+                MimeTypes.AUDIO_AAC -> "AAC"
+                MimeTypes.AUDIO_OPUS -> "Opus"
+                MimeTypes.AUDIO_FLAC -> "FLAC"
+                MimeTypes.AUDIO_MPEG -> "MP3"
+                else -> sampleMimeType?.takeIf { it.startsWith("audio/vnd.dts") }?.let { "DTS" }
+            }
+            val channels = when (channelCount) {
+                1 -> "Mono"; 2 -> "Stereo"; 6 -> "5.1"; 8 -> "7.1"
+                Format.NO_VALUE -> null
+                else -> "$channelCount ch"
+            }
+            listOfNotNull(codec, channels).joinToString(" ").takeIf { it.isNotEmpty() }?.let { return it }
+        }
+        return label?.takeIf { it.isNotBlank() } ?: "Track $ordinal"
     }
 
     private companion object {
         const val POSITION_POLL_MS = 500L
         const val SAVE_EVERY_N_TICKS = 10 // ~5s at 500ms ticks
+        const val CAST_RESCAN_MS = 5000L
+        const val DLNA_PREFIX = "dlna:"
+        const val GCAST_PREFIX = "gcast:"
+        const val TV_LANGUAGE_UNSUPPORTED =
+            "The TV can't switch language for this file. Pick your phone or headset under Output to hear it."
     }
 }

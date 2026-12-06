@@ -46,6 +46,8 @@ data class AppSettings(
     val manualServers: Set<String> = emptySet(),
     /** Keys of media servers the user marked as favorite; favorites sort to the top of Local Network. */
     val favoriteServers: Set<String> = emptySet(),
+    /** While casting with audio on the phone/headset: how far (ms) to delay the phone's audio. */
+    val castAudioDelayMs: Int = 0,
 ) {
     /** The curve the equalizer actually applies: the preset's, or the custom bands for [EqualizerPreset.CUSTOM]. */
     val equalizerGains: List<Double>
@@ -98,6 +100,7 @@ class SettingsRepository(context: Context) {
         disconnectAction = prefs.getEnum(KEY_DISCONNECT, DisconnectAction.PAUSE),
         manualServers = prefs.getStringSet(KEY_MANUAL_SERVERS, emptySet())?.toSet() ?: emptySet(),
         favoriteServers = prefs.getStringSet(KEY_FAVORITE_SERVERS, emptySet())?.toSet() ?: emptySet(),
+        castAudioDelayMs = prefs.getInt(KEY_CAST_AUDIO_DELAY, 0),
     )
 
     fun setSkipForwardSec(value: Int) = prefs.edit().putInt(KEY_SKIP_FWD, value).apply()
@@ -146,6 +149,7 @@ class SettingsRepository(context: Context) {
         prefs.edit().putStringSet(KEY_MANUAL_SERVERS, value).apply()
     fun setFavoriteServers(value: Set<String>) =
         prefs.edit().putStringSet(KEY_FAVORITE_SERVERS, value).apply()
+    fun setCastAudioDelayMs(value: Int) = prefs.edit().putInt(KEY_CAST_AUDIO_DELAY, value).apply()
 
     private inline fun <reified T : Enum<T>> SharedPreferences.getEnum(key: String, default: T): T =
         runCatching { enumValueOf<T>(getString(key, null) ?: "") }.getOrDefault(default)
@@ -171,5 +175,6 @@ class SettingsRepository(context: Context) {
         const val KEY_DISCONNECT = "disconnect_action"
         const val KEY_MANUAL_SERVERS = "manual_servers"
         const val KEY_FAVORITE_SERVERS = "favorite_servers"
+        const val KEY_CAST_AUDIO_DELAY = "cast_audio_delay_ms"
     }
 }

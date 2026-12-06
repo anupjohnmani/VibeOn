@@ -6,7 +6,6 @@ import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.graphics.Matrix
 import android.media.AudioManager
-import android.view.ContextThemeWrapper
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.TextureView
@@ -94,8 +93,13 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
-import androidx.mediarouter.app.MediaRouteButton
-import com.google.android.gms.cast.framework.CastButtonFactory
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.material.icons.rounded.CastConnected
+import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import com.vibeon.player.player.CastTarget
 import com.vibeon.player.R
 import com.vibeon.player.data.BackgroundMode
 import com.vibeon.player.player.AspectRatioMode
@@ -129,6 +133,10 @@ fun ImmersivePlayerScreen(
     backgroundMode: BackgroundMode,
     onClose: () -> Unit,
     onDismissCastWarning: () -> Unit,
+    onOpenCastPicker: () -> Unit,
+    onCloseCastPicker: () -> Unit,
+    onSelectCastTarget: (String) -> Unit,
+    onDisconnectCast: () -> Unit,
     onToggleControls: () -> Unit,
     onSetControlsVisible: (Boolean) -> Unit,
     onPlayPause: () -> Unit,
@@ -144,6 +152,7 @@ fun ImmersivePlayerScreen(
     onSelectAudioOutput: (Int?) -> Unit,
     onSelectEqualizerPreset: (EqualizerPreset) -> Unit,
     onSetEqualizerGains: (List<Double>) -> Unit,
+    onSetCastAudioDelay: (Int) -> Unit,
     onExternalDisplayDisconnected: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -165,6 +174,9 @@ fun ImmersivePlayerScreen(
 
     // True while video is being shown on an external display (dual-screen); the phone shows controls.
     var externalDisplayActive by remember { mutableStateOf(false) }
+
+    // "Cast to" device picker visibility.
+    var showCastPicker by remember { mutableStateOf(false) }
 
     // Transient gesture-feedback state (no ViewModel involvement).
     var showPauseFlash by remember { mutableStateOf(false) }
@@ -243,7 +255,10 @@ fun ImmersivePlayerScreen(
         state.isControlsVisible, state.isPlaying, state.controlsTimeoutSec, state.controlsAlwaysOn,
         controlsSheetOpen, controlsInteractionNonce,
     ) {
-        if (state.isControlsVisible && state.isPlaying && !state.controlsAlwaysOn && !controlsSheetOpen) {
+        // Never while casting: there's no video on the phone to reveal, only the remote controls.
+        if (state.isControlsVisible && state.isPlaying && !state.controlsAlwaysOn && !controlsSheetOpen &&
+            !state.isCasting
+        ) {
             kotlinx.coroutines.delay(state.controlsTimeoutSec * 1000L)
             onSetControlsVisible(false)
         }
@@ -251,6 +266,10 @@ fun ImmersivePlayerScreen(
     // Remote-control persistence: re-show the overlay whenever the preference is enabled.
     LaunchedEffect(state.controlsAlwaysOn) {
         if (state.controlsAlwaysOn) onSetControlsVisible(true)
+    }
+    // Casting: pin the controls on-screen alongside the "Casting to <device>" message.
+    LaunchedEffect(state.isCasting) {
+        if (state.isCasting) onSetControlsVisible(true)
     }
 
     // --- Bluetooth remote / keyboard (e.g. Apple TV Siri Remote) ---------------------------------
@@ -267,6 +286,11 @@ fun ImmersivePlayerScreen(
     }
     val latestState by rememberUpdatedState(state)
     val latestInPip by rememberUpdatedState(inPip)
+
+    /** Screen-tap toggle. While casting the controls stay pinned, so a tap only (re)shows them. */
+    fun toggleControls() {
+        if (latestState.isCasting) onSetControlsVisible(true) else onToggleControls()
+    }
     val latestPlayPause by rememberUpdatedState(onPlayPause)
     val latestStepBack by rememberUpdatedState(onStepBack)
     val latestStepForward by rememberUpdatedState(onStepForward)
@@ -483,10 +507,10 @@ fun ImmersivePlayerScreen(
                         when {
                             // Unseekable file: side double-taps just show the controls (and the
                             // "no seek index" note) instead of a skip that would do nothing.
-                            latestState.seekUnavailable -> onToggleControls()
+                            latestState.seekUnavailable -> toggleControls()
                             offset.x < third -> { onStepBack(); skipSide = -1; skipNonce++ }
                             offset.x > 2 * third -> { onStepForward(); skipSide = 1; skipNonce++ }
-                            else -> onToggleControls()
+                            else -> toggleControls()
                         }
                     },
                     onTap = { offset ->
@@ -497,7 +521,7 @@ fun ImmersivePlayerScreen(
                             showPauseFlash = true
                             pauseNonce++
                         } else {
-                            onToggleControls()
+                            toggleControls()
                         }
                     },
                 )
@@ -572,6 +596,12 @@ fun ImmersivePlayerScreen(
             // PlayerViews don't fight over ExoPlayer's single video surface.
             update = { it.player = if (externalDisplayActive) null else player },
         )
+
+        // While casting, the paused local surface would keep showing its last frame (content is
+        // kept across player resets); cover it so the phone shows only the controls + message.
+        if (state.isCasting) {
+            Box(Modifier.fillMaxSize().background(Color.Black))
+        }
 
         // Dual-screen placeholder: the phone keeps the controls; the video is on the external display.
         if (externalDisplayActive && !inPip) {
@@ -744,26 +774,40 @@ fun ImmersivePlayerScreen(
                         )
                     }
                 }
-                if (state.castAvailable) {
-                    Box(
-                        modifier = Modifier
-                            .padding(8.dp)
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.45f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        AndroidView(
-                            factory = { ctx ->
-                                val themed = ContextThemeWrapper(ctx, R.style.Theme_VibeOn_CastButton)
-                                MediaRouteButton(themed).also {
-                                    CastButtonFactory.setUpMediaRouteButton(themed, it)
-                                }
-                            },
+                // Always shown: DLNA TVs need no Play Services, and the picker explains an empty
+                // network instead of the button silently vanishing.
+                Box(
+                    modifier = Modifier
+                        .padding(8.dp)
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.45f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    IconButton(onClick = { showCastPicker = true }) {
+                        Icon(
+                            imageVector = if (state.isCasting) Icons.Rounded.CastConnected else Icons.Rounded.Cast,
+                            contentDescription = if (state.isCasting) "Casting — change or stop" else "Cast to a TV",
+                            tint = if (state.isCasting) MaterialTheme.colorScheme.primaryContainer else Color.White,
                         )
                     }
                 }
             }
+        }
+
+        if (showCastPicker) {
+            DisposableEffect(Unit) {
+                onOpenCastPicker()
+                onDispose { onCloseCastPicker() }
+            }
+            CastPickerDialog(
+                targets = state.castTargets,
+                scanning = state.isScanningCastTargets,
+                isCasting = state.isCasting,
+                onSelect = { onSelectCastTarget(it); showCastPicker = false },
+                onDisconnect = { onDisconnectCast(); showCastPicker = false },
+                onDismiss = { showCastPicker = false },
+            )
         }
 
         // "Casting to <device>" overlay — shown whenever playback is on the remote receiver (the local
@@ -881,6 +925,7 @@ fun ImmersivePlayerScreen(
                     onSelectAudioOutput = onSelectAudioOutput,
                     onSelectEqualizerPreset = onSelectEqualizerPreset,
                     onSetEqualizerGains = onSetEqualizerGains,
+                    onSetCastAudioDelay = onSetCastAudioDelay,
                     onSheetOpenChanged = { controlsSheetOpen = it },
                     firstControlFocusRequester = firstControlFocus,
                 )
@@ -1052,6 +1097,84 @@ private fun friendlyPlaybackError(error: String): String = when {
     "PARSING" in error -> "Can't play this video — the file appears to be corrupt or unsupported"
     error.startsWith("ERROR_CODE") -> "Can't play this video"
     else -> error // literal messages (e.g. "No Wi-Fi connection for casting") pass through as-is
+}
+
+/** Lists DLNA TVs and Google Cast devices found on the network; offers "Stop casting" when casting. */
+@Composable
+private fun CastPickerDialog(
+    targets: List<CastTarget>,
+    scanning: Boolean,
+    isCasting: Boolean,
+    onSelect: (String) -> Unit,
+    onDisconnect: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        // The scan spinner lives in a fixed-size slot in the title so periodic rescans never resize
+        // the dialog and shift its buttons under the user's finger.
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Cast to", modifier = Modifier.weight(1f))
+                Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                    if (scanning) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                }
+            }
+        },
+        text = {
+            Column {
+                targets.forEach { target ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(enabled = !target.connected) { onSelect(target.id) }
+                            .padding(vertical = 12.dp, horizontal = 8.dp),
+                    ) {
+                        Icon(
+                            imageVector = when {
+                                target.connected -> Icons.Rounded.CastConnected
+                                target.kind == CastTarget.Kind.DLNA -> Icons.Rounded.Tv
+                                else -> Icons.Rounded.Cast
+                            },
+                            contentDescription = null,
+                            tint = if (target.connected) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.width(16.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(target.name, style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                text = when {
+                                    target.connected -> "Connected"
+                                    target.kind == CastTarget.Kind.DLNA -> "Smart TV (DLNA)"
+                                    else -> "Google Cast"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                if (targets.isEmpty()) {
+                    // Still searching ("Looking…") or nothing found yet. Rescans keep running, so a
+                    // TV that powers on later still shows up while the picker is open.
+                    Text(
+                        text = "Looking for TVs on this Wi-Fi… Make sure the TV is on and connected " +
+                            "to the same network.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 12.dp, horizontal = 8.dp),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            if (isCasting) TextButton(onClick = onDisconnect) { Text("Stop casting") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+    )
 }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {

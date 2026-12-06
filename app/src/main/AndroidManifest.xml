@@ -19,6 +19,10 @@
     <!-- Background playback via a MediaSessionService (media-style notification + lock-screen). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- DLNA casting: keep the CPU serving the video to the TV while the screen is off. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Shows the "Casting to…" notification (with its Stop button) on Android 13+. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:name=".VibeOnApp"
@@ -53,6 +57,12 @@
                 <action android:name="androidx.media3.session.MediaSessionService" />
             </intent-filter>
         </service>
+
+        <!-- Keeps a DLNA cast streaming (network, Wi-Fi + wake locks) while the phone is locked. -->
+        <service
+            android:name=".cast.DlnaCastService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
 
         <!-- Google Cast: supplies CastOptions (default Styled Media Receiver) to the framework. -->
         <meta-data

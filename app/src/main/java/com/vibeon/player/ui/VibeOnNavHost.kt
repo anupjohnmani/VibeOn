@@ -1,6 +1,11 @@
 package com.vibeon.player.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -12,9 +17,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.media3.common.util.UnstableApi
@@ -239,6 +247,30 @@ fun VibeOnNavHost(modifier: Modifier = Modifier) {
                     playerVm.open(uri, URLDecoder.decode(rawTitle, UTF_8.name()), videoId, resume, path)
                 }
 
+                // A DLNA cast keeps running in a foreground service whose notification ("Casting
+                // to …", with Stop) needs POST_NOTIFICATIONS on Android 13+. Ask on the first DLNA
+                // cast; the cast starts once answered either way, as it works without the
+                // notification (the user just can't see or stop it from the shade).
+                var pendingDlnaTarget by remember { mutableStateOf<String?>(null) }
+                val notificationPermission = rememberLauncherForActivityResult(
+                    ActivityResultContracts.RequestPermission(),
+                ) {
+                    pendingDlnaTarget?.let(playerVm::selectCastTarget)
+                    pendingDlnaTarget = null
+                }
+                val selectCastTarget: (String) -> Unit = { id ->
+                    val needsPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        playerVm.isDlnaTarget(id) &&
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                        PackageManager.PERMISSION_GRANTED
+                    if (needsPermission) {
+                        pendingDlnaTarget = id
+                        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else {
+                        playerVm.selectCastTarget(id)
+                    }
+                }
+
                 // Auto-close the player when the video finishes playing.
                 LaunchedEffect(Unit) {
                     playerVm.finished.collect { navController.popBackStack() }
@@ -250,6 +282,10 @@ fun VibeOnNavHost(modifier: Modifier = Modifier) {
                     backgroundMode = settings.backgroundMode,
                     onClose = { navController.popBackStack() },
                     onDismissCastWarning = playerVm::dismissCastWarning,
+                    onOpenCastPicker = playerVm::openCastPicker,
+                    onCloseCastPicker = playerVm::closeCastPicker,
+                    onSelectCastTarget = selectCastTarget,
+                    onDisconnectCast = playerVm::disconnectCast,
                     onToggleControls = playerVm::toggleControls,
                     onSetControlsVisible = playerVm::setControlsVisible,
                     onPlayPause = playerVm::playPause,
@@ -265,6 +301,7 @@ fun VibeOnNavHost(modifier: Modifier = Modifier) {
                     onSelectAudioOutput = playerVm::selectAudioOutput,
                     onSelectEqualizerPreset = playerVm::selectEqualizerPreset,
                     onSetEqualizerGains = playerVm::setEqualizerCustomGains,
+                    onSetCastAudioDelay = playerVm::setCastAudioDelay,
                     onExternalDisplayDisconnected = playerVm::onExternalDisplayDisconnected,
                 )
             }

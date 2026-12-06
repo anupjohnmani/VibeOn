@@ -83,6 +83,8 @@ fun PlayerControls(
     onSelectAudioOutput: (Int?) -> Unit,
     onSelectEqualizerPreset: (EqualizerPreset) -> Unit,
     onSetEqualizerGains: (List<Double>) -> Unit,
+    /** Lip-sync offset (ms) for phone audio while casting to a DLNA TV. */
+    onSetCastAudioDelay: (Int) -> Unit = {},
     /** Reports when a bottom sheet opened from these controls is shown/hidden (pauses auto-hide). */
     onSheetOpenChanged: (Boolean) -> Unit = {},
     /** Lets a remote's Down press move focus onto the first bottom-row control. */
@@ -145,6 +147,7 @@ fun PlayerControls(
                 audioTracks = state.audioTracks,
                 subtitleTracks = state.subtitleTracks,
                 subtitlesOff = state.subtitlesOff,
+                subtitlesAvailable = !state.isDlnaCasting,
                 onSelectAudio = onSelectAudio,
                 onSelectSubtitle = onSelectSubtitle,
                 onDisableSubtitle = onDisableSubtitle,
@@ -159,7 +162,12 @@ fun PlayerControls(
             AudioOutputControl(
                 audioOutputs = state.audioOutputs,
                 isCasting = state.isCasting,
+                isDlnaCasting = state.isDlnaCasting,
+                castDeviceName = state.castDeviceName,
+                castAudioDeviceId = state.castAudioDeviceId,
+                castAudioDelayMs = state.castAudioDelayMs,
                 onSelectAudioOutput = onSelectAudioOutput,
+                onSetCastAudioDelay = onSetCastAudioDelay,
                 modifier = slot,
             )
             AspectRatioControl(
@@ -243,6 +251,7 @@ private fun AudioSubtitleControl(
     audioTracks: List<TrackOption>,
     subtitleTracks: List<TrackOption>,
     subtitlesOff: Boolean,
+    subtitlesAvailable: Boolean,
     onSelectAudio: (String) -> Unit,
     onSelectSubtitle: (String) -> Unit,
     onDisableSubtitle: () -> Unit,
@@ -276,6 +285,11 @@ private fun AudioSubtitleControl(
             HorizontalDivider()
 
             MenuHeader("Subtitles")
+            if (!subtitlesAvailable) {
+                // DLNA TVs get no subtitle choice from the app (yet).
+                DropdownMenuItem(text = { Text("Not available while casting") }, enabled = false, onClick = {})
+                return@DropdownMenu
+            }
             DropdownMenuItem(
                 text = { Text("Off") },
                 trailingIcon = { if (subtitlesOff) Icon(Icons.Rounded.Check, contentDescription = "Selected") },
@@ -327,7 +341,12 @@ private fun SpeedControl(
 private fun AudioOutputControl(
     audioOutputs: List<AudioOutputOption>,
     isCasting: Boolean,
+    isDlnaCasting: Boolean,
+    castDeviceName: String?,
+    castAudioDeviceId: Int?,
+    castAudioDelayMs: Int,
     onSelectAudioOutput: (Int?) -> Unit,
+    onSetCastAudioDelay: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -340,7 +359,26 @@ private fun AudioOutputControl(
         )
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             MenuHeader("Audio output")
-            if (isCasting) {
+            if (isDlnaCasting) {
+                // The TV's own speakers, or "listen on phone": the TV is muted and the phone plays
+                // the audio in sync (e.g. into a Bluetooth headset).
+                DropdownMenuItem(
+                    text = { Text(castDeviceName ?: "TV") },
+                    trailingIcon = { if (castAudioDeviceId == null) Icon(Icons.Rounded.Check, contentDescription = "Selected") },
+                    onClick = { onSelectAudioOutput(null); expanded = false },
+                )
+                audioOutputs.filter { it.id != null }.forEach { option ->
+                    DropdownMenuItem(
+                        text = { Text(option.label) },
+                        trailingIcon = { if (option.id == castAudioDeviceId) Icon(Icons.Rounded.Check, contentDescription = "Selected") },
+                        onClick = { onSelectAudioOutput(option.id); expanded = false },
+                    )
+                }
+                if (castAudioDeviceId != null) {
+                    HorizontalDivider()
+                    CastAudioDelaySlider(castAudioDelayMs, onSetCastAudioDelay)
+                }
+            } else if (isCasting) {
                 // While casting, audio plays on the receiver; local routing doesn't apply.
                 DropdownMenuItem(text = { Text("Playing on Cast device") }, enabled = false, onClick = {})
             } else {
@@ -353,6 +391,33 @@ private fun AudioOutputControl(
                 }
             }
         }
+    }
+}
+
+/**
+ * Lip-sync adjustment for phone audio while casting: moves the phone's audio later (+) or earlier
+ * (-) relative to the TV picture, in 50 ms steps.
+ */
+@Composable
+private fun CastAudioDelaySlider(delayMs: Int, onChange: (Int) -> Unit) {
+    var value by remember(delayMs) { mutableStateOf(delayMs.toFloat()) }
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).size(width = 260.dp, height = 88.dp)) {
+        val shown = value.toInt()
+        Text(
+            text = "Audio delay: " + when {
+                shown > 0 -> "+$shown ms (later)"
+                shown < 0 -> "$shown ms (earlier)"
+                else -> "0 ms"
+            },
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Slider(
+            value = value,
+            onValueChange = { value = (it / 50f).toInt() * 50f },
+            onValueChangeFinished = { onChange(value.toInt()) },
+            valueRange = -1000f..1000f,
+            steps = 39,
+        )
     }
 }
 
