@@ -10,6 +10,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
+import androidx.compose.material.icons.rounded.ImageSearch
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Replay
@@ -27,7 +28,7 @@ import androidx.compose.ui.unit.dp
 
 /**
  * Bottom-sheet menu shown on long-press of a video: Play (resume), Play from Start, Rename, Delete,
- * Mark as played / unplayed — each with a leading icon.
+ * Mark as played / unplayed, Fix artwork (when TMDB is configured) — each with a leading icon.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -38,6 +39,8 @@ fun VideoContextSheet(
     onRename: () -> Unit,
     onDelete: () -> Unit,
     onTogglePlayed: () -> Unit,
+    /** Null hides the entry (no TMDB key). */
+    onFixArtwork: (() -> Unit)?,
     onDismiss: () -> Unit,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
@@ -60,6 +63,7 @@ fun VideoContextSheet(
                 label = if (target.isPlayed) "Mark as unplayed" else "Mark as played",
                 onClick = onTogglePlayed,
             )
+            onFixArtwork?.let { ContextRow(Icons.Rounded.ImageSearch, "Fix artwork", it) }
         }
     }
 }

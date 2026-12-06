@@ -32,13 +32,6 @@ interface PosterDao {
     @Query("UPDATE poster SET fileName = :fileName WHERE videoId = :videoId")
     suspend fun setFileName(videoId: Long, fileName: String)
 
-    /**
-     * Drops every no-match row (status == [PosterEntity.STATUS_NO_MATCH], literal 1) so those videos
-     * are looked up again — used once after the resolver logic improves. Matched rows are kept.
-     */
-    @Query("DELETE FROM poster WHERE status = 1")
-    suspend fun clearNoMatches()
-
     @Query("DELETE FROM poster WHERE videoId = :videoId")
     suspend fun delete(videoId: Long)
 }

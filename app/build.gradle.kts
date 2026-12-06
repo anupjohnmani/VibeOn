@@ -107,6 +107,9 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.kotlinx.serialization.json)
 
+    // Unit tests for pure logic (filename parsing, poster matching).
+    testImplementation(libs.junit)
+
     // Media3 / ExoPlayer — universal container + codec playback.
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.ui)

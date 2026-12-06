@@ -21,6 +21,11 @@ data class TmdbTitle(
     val year: Int?,
     val posterUrl: String?,
     val overview: String,
+    /** Title in the original language (e.g. Malayalam script), when it differs from [title]. */
+    val originalTitle: String? = null,
+    /** ISO 639-1 code of the original language, e.g. "ml". */
+    val originalLanguage: String? = null,
+    val popularity: Double = 0.0,
 ) {
     /** Stable identity for list keys and "already added?" checks. */
     val key: String get() = "$mediaType:$tmdbId"
@@ -63,31 +68,42 @@ class TmdbService(
     val isEnabled: Boolean get() = apiKey.isNotBlank()
 
     /**
-     * Looks up a poster. When [isSeries] is true the TV endpoint is used (year is matched against the
-     * first-air date); otherwise the movie endpoint is used.
+     * Looks up the poster for a parsed filename. Series use the TV endpoint, everything else the
+     * movie one. With a year, two searches are merged: one filtered to that *original* release year
+     * (`primary_release_year` — plain `year` also matches any re-release in any country, which is how
+     * a 2026 "Titans" once matched 2010's *Clash of the Titans*), and an unfiltered one in case the
+     * filename's year is off by one. [PosterMatcher] then picks the best hit rather than TMDB's first.
+     *
+     * Success(null) means TMDB answered and has nothing; a failure means the request itself failed,
+     * so the caller can retry later instead of recording a no-match.
      */
-    suspend fun searchPoster(title: String, year: Int?, isSeries: Boolean = false): String? =
-        withContext(Dispatchers.IO) {
-        if (!isEnabled) return@withContext null
+    suspend fun searchPoster(parsed: ParsedTitle): Result<String?> = withContext(Dispatchers.IO) {
+        if (!isEnabled) return@withContext Result.success(null)
         runCatching {
-            val path = if (isSeries) "search/tv" else "search/movie"
-            val yearParam = if (isSeries) "first_air_date_year" else "year"
-            val url = "https://api.themoviedb.org/3/$path".toHttpUrl().newBuilder()
-                .addQueryParameter("api_key", apiKey)
-                .addQueryParameter("query", title)
-                .addQueryParameter("include_adult", "false")
-                .apply { if (year != null) addQueryParameter(yearParam, year.toString()) }
-                .build()
+            val path = if (parsed.isSeries) "search/tv" else "search/movie"
+            val yearParam = if (parsed.isSeries) "first_air_date_year" else "primary_release_year"
+            val dated = parsed.year?.let { search(path, parsed.title, yearParam to it.toString()) }
+            val undated = search(path, parsed.title)
+            val candidates = (dated.orEmpty() + undated).distinctBy { it.id }
+            PosterMatcher.best(parsed, candidates.map { it.toCandidate() })
+                ?.posterPath
+                ?.let { "$POSTER_BASE$it" }
+        }
+    }
 
-            client.newCall(Request.Builder().url(url).build()).execute().use { response ->
-                if (!response.isSuccessful) return@withContext null
-                val body = response.body?.string() ?: return@withContext null
-                val results = json.decodeFromString<SearchResponse>(body).results
-                results.firstOrNull { !it.posterPath.isNullOrBlank() }
-                    ?.posterPath
-                    ?.let { "https://image.tmdb.org/t/p/w780$it" }
-            }
-        }.getOrNull()
+    /** One page of `/search/{movie,tv}` hits; throws on an HTTP error so the caller fails soft. */
+    private fun search(path: String, query: String, filter: Pair<String, String>? = null): List<SearchResult> {
+        val url = "https://api.themoviedb.org/3/$path".toHttpUrl().newBuilder()
+            .addQueryParameter("api_key", apiKey)
+            .addQueryParameter("query", query)
+            .addQueryParameter("include_adult", "false")
+            .apply { if (filter != null) addQueryParameter(filter.first, filter.second) }
+            .build()
+        client.newCall(Request.Builder().url(url).build()).execute().use { response ->
+            check(response.isSuccessful) { "TMDB ${response.code}" }
+            val body = response.body?.string().orEmpty()
+            return json.decodeFromString<SearchResponse>(body).results
+        }
     }
 
     /**
@@ -136,8 +152,7 @@ class TmdbService(
                 if (!response.isSuccessful) return@withContext null
                 val body = response.body?.string() ?: return@withContext null
                 val raw = json.decodeFromString<DetailsResponse>(body)
-                val poster = raw.posterPath?.takeIf { it.isNotBlank() }
-                    ?.let { "https://image.tmdb.org/t/p/w780$it" }
+                val poster = raw.posterPath?.takeIf { it.isNotBlank() }?.let { "$POSTER_BASE$it" }
                 if (isTv) {
                     TmdbDetails(
                         posterUrl = poster,
@@ -217,6 +232,7 @@ class TmdbService(
         val THEATRICAL_TYPES = setOf(2, 3)
         const val RELEASE_TYPE_DIGITAL = 4
         const val FALLBACK_REGION = "US"
+        const val POSTER_BASE = "https://image.tmdb.org/t/p/w780"
     }
 
     @Serializable
@@ -236,6 +252,10 @@ class TmdbService(
         @SerialName("first_air_date") val firstAirDate: String? = null,
         @SerialName("poster_path") val posterPath: String? = null,
         val overview: String = "",
+        @SerialName("original_title") val originalTitle: String? = null,
+        @SerialName("original_name") val originalName: String? = null,
+        @SerialName("original_language") val originalLanguage: String? = null,
+        val popularity: Double = 0.0,
     )
 
     /** Maps a raw hit to a [TmdbTitle], or null when it isn't a usable movie/TV result. */
@@ -248,14 +268,45 @@ class TmdbService(
             mediaType = mediaType,
             title = label,
             year = (releaseDate ?: firstAirDate)?.take(4)?.toIntOrNull(),
-            posterUrl = "https://image.tmdb.org/t/p/w780$poster",
+            posterUrl = "$POSTER_BASE$poster",
             overview = overview,
+            originalTitle = (originalTitle ?: originalName)?.takeIf { it != label },
+            originalLanguage = originalLanguage,
+            popularity = popularity,
         )
     }
 
-    /** One movie/TV hit; only [posterPath] is used (it exists on both result types). */
+    /** One `/search/movie` or `/search/tv` hit. Movies carry `title`…, TV carries `name`…. */
     @Serializable
     private data class SearchResult(
+        val id: Long = 0,
+        val title: String? = null,
+        val name: String? = null,
+        @SerialName("original_title") val originalTitle: String? = null,
+        @SerialName("original_name") val originalName: String? = null,
+        @SerialName("original_language") val originalLanguage: String? = null,
+        @SerialName("release_date") val releaseDate: String? = null,
+        @SerialName("first_air_date") val firstAirDate: String? = null,
+        val popularity: Double = 0.0,
         @SerialName("poster_path") val posterPath: String? = null,
-    )
+    ) {
+        fun toCandidate() = PosterMatcher.Candidate(
+            title = title ?: name.orEmpty(),
+            originalTitle = originalTitle ?: originalName,
+            year = (releaseDate ?: firstAirDate)?.take(4)?.toIntOrNull(),
+            originalLanguage = originalLanguage,
+            popularity = popularity,
+            posterPath = posterPath,
+        )
+    }
 }
+
+/** Adapts a multi-search hit for [PosterMatcher.rank]. */
+fun TmdbTitle.toCandidate() = PosterMatcher.Candidate(
+    title = title,
+    originalTitle = originalTitle,
+    year = year,
+    originalLanguage = originalLanguage,
+    popularity = popularity,
+    posterPath = posterUrl,
+)

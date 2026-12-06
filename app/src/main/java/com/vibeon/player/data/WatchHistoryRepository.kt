@@ -9,6 +9,7 @@ import android.net.Uri
 import com.vibeon.player.data.db.PosterEntity
 import com.vibeon.player.data.db.VibeOnDatabase
 import com.vibeon.player.data.db.WatchHistoryEntity
+import com.vibeon.player.data.poster.PosterMatcher
 import com.vibeon.player.data.poster.TitleParser
 import com.vibeon.player.data.poster.TmdbService
 import kotlinx.coroutines.Dispatchers
@@ -133,7 +134,7 @@ class WatchHistoryRepository(
         posterDao.get(videoId)?.let { return it.posterUrl }
         if (!tmdb.isEnabled) return null
         val parsed = TitleParser.parse(displayName)
-        val url = tmdb.searchPoster(parsed.title, parsed.year) ?: return null
+        val url = tmdb.searchPoster(parsed).getOrNull() ?: return null
         posterDao.upsert(
             PosterEntity(
                 videoId = videoId,
@@ -143,6 +144,7 @@ class WatchHistoryRepository(
                 updatedAt = System.currentTimeMillis(),
                 // Stamp the name this matched, so a later rename re-triggers the library lookup.
                 fileName = displayName,
+                resolverVersion = PosterMatcher.VERSION,
             ),
         )
         return url

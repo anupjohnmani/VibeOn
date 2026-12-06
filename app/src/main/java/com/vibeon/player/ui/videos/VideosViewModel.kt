@@ -15,9 +15,15 @@ import com.vibeon.player.data.PlaybackStateRepository
 import com.vibeon.player.data.SettingsRepository
 import com.vibeon.player.data.SortOrder
 import com.vibeon.player.data.WatchHistoryRepository
+import com.vibeon.player.data.poster.PosterMatcher
 import com.vibeon.player.data.poster.PosterRepository
+import com.vibeon.player.data.poster.TitleParser
+import com.vibeon.player.data.poster.TmdbTitle
+import com.vibeon.player.data.poster.toCandidate
 import com.vibeon.player.data.UserPrefs
 import com.vibeon.player.data.VideoFolder
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -51,6 +57,23 @@ sealed interface VideosDialog {
     data class MoveTo(val targets: List<LocalVideoItem>) : VideosDialog
 }
 
+/**
+ * The "Fix artwork" sheet: a TMDB search whose picked result becomes the poster for [targets] —
+ * the long-pressed movie, or every episode of the long-pressed show.
+ */
+data class FixArtworkState(
+    val targets: List<LocalVideoItem>,
+    val fileName: String,
+    val isSeries: Boolean,
+    val currentPosterUrl: String?,
+    val query: String,
+    val results: List<TmdbTitle> = emptyList(),
+    val isSearching: Boolean = false,
+    val searched: Boolean = false,
+    /** True when the current artwork was picked by hand, offering a way back to automatic. */
+    val isManual: Boolean = false,
+)
+
 data class VideosUiState(
     val videos: List<VideoUiModel> = emptyList(),
     /** [videos] grouped into standalone items and collapsible series; drives what the list renders. */
@@ -74,6 +97,8 @@ class VideosViewModel(
 ) : AndroidViewModel(application) {
 
     companion object {
+        private const val ARTWORK_SEARCH_DEBOUNCE_MS = 350L
+
         /** Factory for a tab-scoped instance showing only the given [section] of the library. */
         fun factory(section: LibrarySection): ViewModelProvider.Factory = viewModelFactory {
             initializer {
@@ -109,6 +134,14 @@ class VideosViewModel(
     /** The video currently shown in the long-press context sheet (null = closed). */
     val contextTarget: StateFlow<VideoUiModel?> get() = _contextTarget.asStateFlow()
     private val _contextTarget = MutableStateFlow<VideoUiModel?>(null)
+
+    /** The open "Fix artwork" sheet (null = closed). */
+    val fixArtwork: StateFlow<FixArtworkState?> get() = _fixArtwork.asStateFlow()
+    private val _fixArtwork = MutableStateFlow<FixArtworkState?>(null)
+    private var artworkSearchJob: Job? = null
+
+    /** "Fix artwork" needs TMDB; without an API key the menu entry is hidden. */
+    val canFixArtwork: Boolean get() = posterRepo.isEnabled
 
     // Playback state + fetched posters joined into one source (keeps the outer combine at 5 args).
     private val playbackAndPosters =
@@ -288,6 +321,89 @@ class VideosViewModel(
         dismissDialog()
         exitSelection()
         refresh()
+    }
+
+    // --- Fix artwork ----------------------------------------------------------------------------
+    /**
+     * Opens the artwork picker for [model], searching TMDB for the title parsed from its filename.
+     * For an episode the pick covers every episode of that show in the library.
+     */
+    fun showFixArtwork(model: VideoUiModel) {
+        closeContext()
+        val item = model.item
+        val series = seriesNameFromFilename(item.displayName)?.lowercase()
+        val targets = if (series == null) {
+            listOf(item)
+        } else {
+            rawVideos.value.filter { seriesNameFromFilename(it.displayName)?.lowercase() == series }
+                .ifEmpty { listOf(item) }
+        }
+        val query = TitleParser.parse(item.displayName).title
+        _fixArtwork.value = FixArtworkState(
+            targets = targets,
+            fileName = item.displayName,
+            isSeries = series != null,
+            currentPosterUrl = model.posterUrl,
+            query = query,
+        )
+        viewModelScope.launch {
+            val manual = posterRepo.isManual(item)
+            _fixArtwork.update { it?.copy(isManual = manual) }
+        }
+        searchArtwork(query, debounce = false)
+    }
+
+    /** Types into the artwork search box; debounced so TMDB isn't hit on every keystroke. */
+    fun onArtworkQueryChange(query: String) {
+        _fixArtwork.update { it?.copy(query = query) }
+        searchArtwork(query, debounce = true)
+    }
+
+    private fun searchArtwork(query: String, debounce: Boolean) {
+        artworkSearchJob?.cancel()
+        if (query.isBlank()) {
+            _fixArtwork.update { it?.copy(results = emptyList(), isSearching = false, searched = false) }
+            return
+        }
+        artworkSearchJob = viewModelScope.launch {
+            if (debounce) delay(ARTWORK_SEARCH_DEBOUNCE_MS)
+            _fixArtwork.update { it?.copy(isSearching = true) }
+            val state = _fixArtwork.value ?: return@launch
+            val results = rankArtwork(state, query, posterRepo.searchTitles(query))
+            // Guard against a stale response overwriting a newer query's results.
+            _fixArtwork.update { current ->
+                if (current == null || current.query != query) current
+                else current.copy(results = results, isSearching = false, searched = true)
+            }
+        }
+    }
+
+    /**
+     * Orders hits for the file being fixed: the filename's year and language tags still apply to a
+     * hand-typed query, and episodes list shows first (movies first for a movie).
+     */
+    private fun rankArtwork(state: FixArtworkState, query: String, hits: List<TmdbTitle>): List<TmdbTitle> {
+        val parsed = TitleParser.parse(state.fileName).copy(title = query)
+        val wantedType = if (state.isSeries) TmdbTitle.MEDIA_TYPE_TV else TmdbTitle.MEDIA_TYPE_MOVIE
+        return PosterMatcher.rank(parsed, hits) { it.toCandidate() }
+            .sortedBy { it.mediaType != wantedType }
+    }
+
+    fun pickArtwork(title: TmdbTitle) {
+        val state = _fixArtwork.value ?: return
+        closeFixArtwork()
+        viewModelScope.launch { posterRepo.setManual(state.targets, title) }
+    }
+
+    fun resetArtwork() {
+        val state = _fixArtwork.value ?: return
+        closeFixArtwork()
+        viewModelScope.launch { posterRepo.resetToAutomatic(state.targets) }
+    }
+
+    fun closeFixArtwork() {
+        artworkSearchJob?.cancel()
+        _fixArtwork.value = null
     }
 
     /** Manual "mark as played": records a watch in history, mirroring a full-completion watch. */

@@ -64,6 +64,7 @@ fun VideosScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val dialog by viewModel.dialog.collectAsStateWithLifecycle()
     val contextTarget by viewModel.contextTarget.collectAsStateWithLifecycle()
+    val fixArtwork by viewModel.fixArtwork.collectAsStateWithLifecycle()
 
     Column(modifier.fillMaxSize()) {
         Row(
@@ -128,7 +129,22 @@ fun VideosScreen(
             onRename = { viewModel.showRename(target.item) },
             onDelete = { viewModel.showDelete(listOf(target.item)) },
             onTogglePlayed = { viewModel.markPlayed(target.item, !target.isPlayed) },
+            onFixArtwork = if (viewModel.canFixArtwork) {
+                { viewModel.showFixArtwork(target) }
+            } else {
+                null
+            },
             onDismiss = viewModel::closeContext,
+        )
+    }
+
+    fixArtwork?.let { state ->
+        FixArtworkSheet(
+            state = state,
+            onQueryChange = viewModel::onArtworkQueryChange,
+            onPick = viewModel::pickArtwork,
+            onReset = viewModel::resetArtwork,
+            onDismiss = viewModel::closeFixArtwork,
         )
     }
 

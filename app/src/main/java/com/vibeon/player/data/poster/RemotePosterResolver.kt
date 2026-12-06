@@ -8,7 +8,7 @@ import kotlinx.coroutines.sync.withPermit
  * Finds TMDB posters for media-server items that arrive without artwork, by parsing the item's
  * title the same way local filenames are parsed ([TitleParser]).
  *
- * Results — misses included — are cached for the life of the process, keyed by the parsed title,
+ * Results — misses included, failed requests not — are cached for the life of the process, keyed by the parsed title,
  * so re-opening a folder is instant and every episode of one show shares a single lookup.
  */
 object RemotePosterResolver {
@@ -34,7 +34,7 @@ object RemotePosterResolver {
         return gate.withPermit {
             // Another lookup for the same title may have finished while this one waited.
             cache[parsed]?.let { return@withPermit it.ifEmpty { null } }
-            val url = tmdb.searchPoster(parsed.title, parsed.year, parsed.isSeries)
+            val url = tmdb.searchPoster(parsed).getOrElse { return@withPermit null }
             cache[parsed] = url ?: NO_MATCH
             url
         }
